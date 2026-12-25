@@ -24,6 +24,29 @@ impl Controls {
         self.level as f32 / LEVELS as f32
     }
 
+    /// App mode: Steam owns the other buttons, so one tap of mute steps 100% > 60% > 30% > off.
+    pub fn tap_mute(&mut self, pad: &PadInput) -> Option<Event> {
+        let tapped = pad.mute && !self.prev.mute;
+        self.prev = *pad;
+        if !tapped {
+            return None;
+        }
+        if !self.enabled {
+            self.enabled = true;
+            self.level = LEVELS;
+            return Some(Event::Toggled(true));
+        }
+        match self.level {
+            7.. => self.level = 6,
+            4..=6 => self.level = 3,
+            _ => {
+                self.enabled = false;
+                return Some(Event::Toggled(false));
+            }
+        }
+        Some(Event::Intensity(self.level))
+    }
+
     pub fn process(&mut self, pad: &PadInput) -> (PadInput, Option<Event>) {
         let mut out = *pad;
         let mut event = None;
@@ -69,6 +92,20 @@ pub fn level_leds(level: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mute_cycles_strength() {
+        let mut c = Controls::new(true);
+        let down = PadInput { mute: true, ..pad() };
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push(c.tap_mute(&down).unwrap());
+            assert_eq!(c.tap_mute(&down), None);
+            assert_eq!(c.tap_mute(&pad()), None);
+        }
+        assert_eq!(seen, [Event::Intensity(6), Event::Intensity(3), Event::Toggled(false), Event::Toggled(true)]);
+        assert_eq!(c.level, LEVELS);
+    }
 
     fn pad() -> PadInput {
         PadInput::centered()

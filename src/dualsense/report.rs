@@ -30,6 +30,8 @@ pub struct OutputState {
     pub motor_right: u8,
     pub lightbar: Option<[u8; 3]>,
     pub player_leds: Option<u8>,
+    /// Leave the actuators to the USB audio channels instead of rumble emulation.
+    pub hd: bool,
 }
 
 impl OutputState {
@@ -41,6 +43,7 @@ impl OutputState {
             motor_right: 0,
             lightbar: None,
             player_leds: None,
+            hd: false,
         }
     }
 }
@@ -53,6 +56,12 @@ pub fn build_common(state: &OutputState) -> [u8; COMMON_LEN] {
     c[OFFSET_RIGHT_TRIGGER..OFFSET_RIGHT_TRIGGER + 11].copy_from_slice(&state.right_trigger.0);
     c[OFFSET_LEFT_TRIGGER..OFFSET_LEFT_TRIGGER + 11].copy_from_slice(&state.left_trigger.0);
     c[OFFSET_FLAG2] = FLAG2_COMPATIBLE_VIBRATION2;
+    if state.hd {
+        c[0] = FLAG0_RIGHT_TRIGGER | FLAG0_LEFT_TRIGGER;
+        c[OFFSET_FLAG2] = 0;
+        c[OFFSET_MOTOR_RIGHT] = 0;
+        c[OFFSET_MOTOR_LEFT] = 0;
+    }
     if let Some(rgb) = state.lightbar {
         c[1] |= FLAG1_LIGHTBAR;
         c[OFFSET_FLAG2] |= FLAG2_LIGHTBAR_SETUP;
@@ -259,6 +268,7 @@ mod tests {
             motor_right: 50,
             lightbar: Some([1, 2, 3]),
             player_leds: Some(0b00100),
+            hd: false,
         };
         let r = build_usb(&state);
         assert_eq!(r.len(), 48);

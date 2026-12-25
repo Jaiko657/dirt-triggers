@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::dualsense::report::OutputState;
 use crate::dualsense::trigger::TriggerEffect;
-use crate::telemetry::{Telemetry, FL, FR};
+use crate::telemetry::{Telemetry, FL, FR, RL, RR};
 
 pub const TELEMETRY_TIMEOUT: f32 = 0.5;
 pub const PAUSE_AFTER: f32 = 0.25;
@@ -50,6 +50,24 @@ impl Default for Diagnostics {
     }
 }
 
+/// What the fine haptics should play. Left/right are sides of the car.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HapticFrame {
+    pub road: (f32, f32),
+    pub speed: f32,
+    pub engine: f32,
+    pub engine_hz: f32,
+    pub slip: f32,
+    pub impact: (f32, f32),
+    pub impact_seq: u32,
+    pub shift: f32,
+    pub shift_seq: u32,
+}
+
+/// Deceleration (m/s^2) no braking car reaches; recorded crashes are 380 and up.
+const CRASH_DECEL: f32 = 45.0;
+const IMPACT_REFRACTORY: f32 = 0.18;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Inputs<'a> {
     pub telemetry: Option<&'a Telemetry>,
@@ -73,6 +91,11 @@ pub struct Engine {
     frozen_for: f32,
     motors: (f32, f32),
     gate: f32,
+    brake_level: f32,
+    spinning: bool,
+    locked: bool,
+    refractory: f32,
+    pub haptics: HapticFrame,
     pub diag: Diagnostics,
 }
 
@@ -127,6 +150,11 @@ impl Engine {
             frozen_for: 0.0,
             motors: (0.0, 0.0),
             gate: 0.0,
+            brake_level: -1.0,
+            spinning: false,
+            locked: false,
+            refractory: 0.0,
+            haptics: HapticFrame::default(),
             diag: Diagnostics::default(),
         }
     }
@@ -141,15 +169,24 @@ impl Engine {
         self.frozen_for = 0.0;
         self.motors = (0.0, 0.0);
         self.gate = 0.0;
+        self.brake_level = -1.0;
+        self.spinning = false;
+        self.locked = false;
+        self.refractory = 0.0;
+        self.haptics = HapticFrame { impact_seq: self.haptics.impact_seq, shift_seq: self.haptics.shift_seq, ..HapticFrame::default() };
     }
 
-    fn brake_resist(&self) -> TriggerEffect {
-        let p = self.cfg.trigger_power;
-        TriggerEffect::slope(self.cfg.brake_start_zone, 9, scale_level(self.cfg.brake_min, p), scale_level(self.cfg.brake_max, p))
+    /// The brake firms up with speed. Steps have hysteresis so the trigger never chatters between two levels.
+    fn brake_resist(&mut self, speed: f32, p: f32) -> TriggerEffect {
+        let softer = self.cfg.brake_speed as f32 * (1.0 - (speed / 30.0).clamp(0.0, 1.0));
+        let want = (self.cfg.brake_max as f32 - softer).max(self.cfg.brake_min as f32);
+        if self.brake_level < 0.0 || (want - self.brake_level).abs() > 0.7 {
+            self.brake_level = want.round();
+        }
+        TriggerEffect::slope(self.cfg.brake_start_zone, 9, scale_level(self.cfg.brake_min, p), scale_level(self.brake_level as u8, p))
     }
 
-    fn throttle_resist(&self) -> TriggerEffect {
-        let p = self.cfg.trigger_power;
+    fn throttle_resist(&self, p: f32) -> TriggerEffect {
         TriggerEffect::slope(self.cfg.throttle_start_zone, 9, scale_level(self.cfg.throttle_min, p), scale_level(self.cfg.throttle_max, p))
     }
 
@@ -169,12 +206,13 @@ impl Engine {
         };
         let menu = inp.enabled && self.cfg.menu_triggers;
         OutputState {
-            left_trigger: if menu { self.brake_resist() } else { TriggerEffect::off() },
-            right_trigger: if menu { self.throttle_resist() } else { TriggerEffect::off() },
+            left_trigger: if menu { self.brake_resist(0.0, self.cfg.trigger_power * inp.intensity) } else { TriggerEffect::off() },
+            right_trigger: if menu { self.throttle_resist(self.cfg.trigger_power * inp.intensity) } else { TriggerEffect::off() },
             motor_left: to_u8(l),
             motor_right: to_u8(r),
             lightbar: Some(self.cfg.color),
             player_leds: None,
+            hd: false,
         }
     }
 
@@ -197,22 +235,29 @@ impl Engine {
             }
         }
 
+        // A restarted stage jumps back in time: forget the old car state.
+        if self.prev.map_or(false, |p| telemetry.time < p.time - 0.5) {
+            self.reset();
+        }
         let cfg = self.cfg.clone();
         let t = &telemetry;
         let speed = t.speed.abs();
-        let tp = cfg.trigger_power;
+        let tp = cfg.trigger_power * inp.intensity;
 
         let front_min = t.wheel_speed[FL].abs().min(t.wheel_speed[FR].abs());
         let lock_ratio = if speed > 3.0 { (1.0 - front_min / speed).clamp(0.0, 1.0) } else { 0.0 };
         let max_wheel = t.wheel_speed.iter().fold(0.0f32, |a, w| a.max(w.abs()));
         let spin_ratio = ((max_wheel - speed) / speed.max(2.0)).max(0.0);
 
-        let lockup = cfg.lockup_vibration && t.brake > 0.05 && speed > 3.0 && lock_ratio > cfg.lockup_threshold;
+        let lockup = cfg.lockup_vibration && t.brake > 0.05 && speed > 3.0 && lock_ratio > cfg.lockup_threshold * if self.locked { 0.7 } else { 1.0 };
+        self.locked = lockup;
+        let rear = (t.wheel_speed[RL].abs() + t.wheel_speed[RR].abs()) / 2.0;
+        let handbrake = t.brake < 0.05 && speed > 4.0 && rear < speed * 0.3 && t.wheel_speed[FL].abs().max(t.wheel_speed[FR].abs()) > speed * 0.5;
         let lock_amp = scale_level(cfg.lockup_amplitude, tp);
         let (left_trigger, brake_state) = if lockup && lock_amp > 0 {
             (TriggerEffect::vibration(cfg.brake_start_zone, lock_amp, cfg.lockup_frequency.max(1)), BrakeState::Lockup)
         } else {
-            let e = self.brake_resist();
+            let e = self.brake_resist(speed, tp);
             (e, if e.is_off() { BrakeState::Idle } else { BrakeState::Resist })
         };
 
@@ -221,9 +266,10 @@ impl Engine {
             && t.throttle > 0.5
             && t.max_rpm > 100.0
             && t.rpm >= t.max_rpm * cfg.rev_limiter_fraction;
-        let spinning = cfg.wheelspin_vibration && t.throttle > 0.2 && spin_ratio > cfg.wheelspin_threshold && max_wheel > 2.0;
+        let spinning = cfg.wheelspin_vibration && t.throttle > 0.2 && spin_ratio > cfg.wheelspin_threshold * if self.spinning { 0.7 } else { 1.0 } && max_wheel > 2.0;
+        self.spinning = spinning;
         let limiter_amp = scale_level(cfg.rev_limiter_amplitude, tp);
-        let (right_trigger, throttle_state) = if limiter && limiter_amp > 0 {
+        let (mut right_trigger, throttle_state) = if limiter && limiter_amp > 0 {
             (TriggerEffect::vibration(cfg.throttle_start_zone, limiter_amp, cfg.rev_limiter_frequency.max(1)), ThrottleState::Limiter)
         } else if spinning && cfg.wheelspin_amplitude > 0 && tp > 0.0 {
             let over = ((spin_ratio - cfg.wheelspin_threshold) / 0.6).clamp(0.0, 1.0);
@@ -231,21 +277,22 @@ impl Engine {
             let amp = scale_level((1.0 + over * (max_amp - 1.0)).round().max(1.0) as u8, tp);
             (TriggerEffect::vibration(cfg.throttle_start_zone, amp, cfg.wheelspin_frequency.max(1)), ThrottleState::Wheelspin)
         } else {
-            let e = self.throttle_resist();
+            let e = self.throttle_resist(tp);
             (e, if e.is_off() { ThrottleState::Idle } else { ThrottleState::Resist })
         };
 
         let alpha = (dt / 0.05).clamp(0.0, 1.0);
-        let mut hp_sum = 0.0;
+        let mut hp = [0.0f32; 4];
         let mut peak = 0.0f32;
         for i in 0..4 {
             let v = t.susp_vel[i];
             self.susp_smooth[i] += (v - self.susp_smooth[i]) * alpha;
-            hp_sum += (v - self.susp_smooth[i]).abs();
+            hp[i] = (v - self.susp_smooth[i]).abs();
             peak = peak.max(v.abs());
         }
         let speed_factor = (speed / 8.0).clamp(0.0, 1.0);
-        let road_target = (hp_sum / 4.0 * 2.5).clamp(0.0, 1.0).sqrt() * 0.8 * speed_factor;
+        let texture = |x: f32| (x * 2.5).clamp(0.0, 1.0).sqrt() * 0.8 * speed_factor;
+        let road_target = texture(hp.iter().sum::<f32>() / 4.0);
         let road_alpha = (dt / 0.04).clamp(0.0, 1.0);
         self.road += (road_target - self.road) * road_alpha;
 
@@ -254,12 +301,23 @@ impl Engine {
         let mut hit = 0.0f32;
         if self.prev.is_some() {
             if peak > cfg.impact_threshold {
-                hit = hit.max(((peak - cfg.impact_threshold) / cfg.impact_threshold).clamp(0.0, 1.0) * 0.6 + 0.4);
+                hit = hit.max(((peak - cfg.impact_threshold) / (cfg.impact_threshold * 2.0)).clamp(0.0, 1.0) * 0.6 + 0.25);
             }
             if dg > 1.5 {
                 hit = hit.max(((dg - 1.5) / 3.0).clamp(0.0, 1.0) * 0.6 + 0.4);
             }
         }
+        if let Some(p) = self.prev {
+            let step = t.time - p.time;
+            if step > 0.004 && step < 0.1 {
+                let decel = (p.speed.abs() - speed) / step;
+                if decel > CRASH_DECEL {
+                    hit = hit.max(0.6 + 0.4 * ((decel - CRASH_DECEL) / 300.0).clamp(0.0, 1.0));
+                }
+            }
+        }
+        self.refractory = (self.refractory - dt).max(0.0);
+        let new_hit = hit > 0.0 && (self.refractory == 0.0 || hit > self.impact * 1.5);
         self.impact = (self.impact * (-dt / 0.12).exp()).max(hit);
 
         let gear = t.forward_gear();
@@ -269,18 +327,32 @@ impl Engine {
         }
         if shifted {
             self.shift_timer = cfg.shift_ms / 1000.0;
+            self.haptics.shift_seq = self.haptics.shift_seq.wrapping_add(1);
         } else {
             self.shift_timer = (self.shift_timer - dt).max(0.0);
         }
         let shift_active = self.shift_timer > 0.0;
+        if shift_active && cfg.shift_kick && t.throttle > 0.1 && tp > 0.0 {
+            right_trigger = TriggerEffect::feedback(cfg.throttle_start_zone, scale_level((cfg.throttle_max + 3).min(8), tp));
+        }
 
         let engine = rpm_frac.map(|f| f * f * (0.3 + 0.7 * t.throttle)).unwrap_or(0.0) * cfg.engine;
-        let slip_level = if spinning || lockup { spin_ratio.max(lock_ratio).clamp(0.0, 1.0) * cfg.slip } else { 0.0 };
+        let slip_level = if handbrake {
+            0.7 * cfg.slip
+        } else if spinning || lockup { spin_ratio.max(lock_ratio).clamp(0.0, 1.0) * cfg.slip } else { 0.0 };
         let game = cfg.game_rumble;
         let (game_l, game_r) = (inp.game_rumble.0 as f32 / 65535.0 * game, inp.game_rumble.1 as f32 / 65535.0 * game);
         let shift_level = if shift_active { cfg.shift } else { 0.0 };
+        // Only the background texture follows the throttle. Hits, slides and shifts must always be felt.
+        let gate_target = if cfg.throttle_gate {
+            cfg.coast_vibration + (1.0 - cfg.coast_vibration) * (t.throttle / 0.25).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.gate = if gate_target >= self.gate { gate_target } else { gate_target.max(self.gate * (-dt / 0.1).exp()) };
+        let gate = self.gate;
         let left_target = [self.impact * cfg.impact, shift_level, game_l, slip_level * 0.6].into_iter().fold(0.0f32, f32::max);
-        let right_target = [self.road * cfg.road, engine, slip_level, game_r, shift_level * 0.5].into_iter().fold(0.0f32, f32::max);
+        let right_target = [self.road * cfg.road * gate, engine * gate, slip_level, game_r, shift_level * 0.5].into_iter().fold(0.0f32, f32::max);
 
         let resting = cfg.quiet_when_stopped && speed < 0.5 && t.throttle < 0.05 && t.brake < 0.05;
         let (left_target, right_target) = if resting { (0.0, 0.0) } else { (left_target, right_target) };
@@ -292,13 +364,26 @@ impl Engine {
         self.motors.0 = left_target.max(self.motors.0 * release);
         self.motors.1 = right_target.max(self.motors.1 * release);
 
-        let gate_target = if cfg.throttle_gate {
-            cfg.coast_vibration + (1.0 - cfg.coast_vibration) * (t.throttle / 0.25).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        self.gate = if gate_target >= self.gate { gate_target } else { gate_target.max(self.gate * (-dt / 0.1).exp()) };
-        let scale = cfg.vibration_power * inp.intensity * self.gate;
+        let scale = cfg.vibration_power * inp.intensity;
+        let live = if resting { 0.0 } else { scale };
+        let side = |a: usize, b: usize| texture((hp[a] + hp[b]) / 2.0) * cfg.road * gate * live;
+        let h = &mut self.haptics;
+        h.road.0 += (side(FL, RL) - h.road.0) * road_alpha;
+        h.road.1 += (side(FR, RR) - h.road.1) * road_alpha;
+        h.speed = speed;
+        h.engine = rpm_frac.unwrap_or(0.0) * (0.3 + 0.7 * t.throttle) * cfg.hd_engine * live;
+        h.engine_hz = t.rpm / 60.0 * 2.0;
+        h.slip = slip_level * live;
+        h.shift = cfg.shift * live;
+        if new_hit && !resting {
+            let (l, r) = (t.susp_vel[FL].abs().max(t.susp_vel[RL].abs()), t.susp_vel[FR].abs().max(t.susp_vel[RR].abs()));
+            let m = l.max(r).max(1e-3);
+            // Never fully one-sided: a hit is felt through the whole car.
+            let strength = hit * cfg.impact * live;
+            h.impact = (strength * (0.35 + 0.65 * l / m), strength * (0.35 + 0.65 * r / m));
+            h.impact_seq = h.impact_seq.wrapping_add(1);
+            self.refractory = IMPACT_REFRACTORY;
+        }
         let lightbar = match (cfg.rpm_lightbar, rpm_frac) {
             (true, Some(f)) => rpm_color(f, inp.clock),
             _ => cfg.color,
@@ -324,6 +409,7 @@ impl Engine {
             motor_right: to_u8(self.motors.1 * scale),
             lightbar: Some(lightbar),
             player_leds: None,
+            hd: false,
         }
     }
 }
@@ -335,7 +421,7 @@ mod tests {
     use crate::dualsense::trigger::{MODE_FEEDBACK, MODE_VIBRATION};
 
     fn full() -> Config {
-        Config { vibration_power: 1.0, smoothing_ms: 0.0, ..Config::preset(Preset::Strong) }
+        Config { vibration_power: 1.0, smoothing_ms: 0.0, coast_vibration: 0.0, ..Config::preset(Preset::Strong) }
     }
 
     fn cruising() -> Telemetry {
@@ -388,7 +474,7 @@ mod tests {
 
     #[test]
     fn brake_resistance_matches_config_slope() {
-        let cfg = Config::default();
+        let cfg = Config { brake_speed: 0, ..Config::default() };
         let mut e = Engine::new(cfg.clone());
         let out = run(&mut e, &mut Clock(0.0), &cruising(), 1);
         assert_eq!(out.left_trigger, TriggerEffect::slope(cfg.brake_start_zone, 9, cfg.brake_min, cfg.brake_max));
@@ -396,7 +482,7 @@ mod tests {
 
     #[test]
     fn trigger_power_scales_resistance() {
-        let half = Config { trigger_power: 0.5, ..Config::preset(Preset::Strong) };
+        let half = Config { trigger_power: 0.5, brake_speed: 0, ..Config::preset(Preset::Strong) };
         let mut e = Engine::new(half.clone());
         let out = run(&mut e, &mut Clock(0.0), &cruising(), 1);
         assert_eq!(out.left_trigger, TriggerEffect::slope(half.brake_start_zone, 9, 1, 4));

@@ -7,11 +7,24 @@ use crate::config::{Config, DEFAULT_INI};
 use crate::controls::{level_leds, Controls, Event};
 use crate::dualsense::device::{self, Device};
 use crate::dualsense::report::{self, parse_input, InputKind, OutputState};
-use crate::effects::{Engine, Inputs};
+use crate::effects::{Engine, HapticFrame, Inputs};
 use crate::log;
 use crate::telemetry::Telemetry;
 use crate::udp::Receiver;
 use crate::xinput::{map_pad, XInputState};
+
+/// Running as a separate program: Steam feeds the game its input, we only send effects.
+pub static APP_MODE: AtomicBool = AtomicBool::new(false);
+/// The demo supplies its own telemetry.
+pub static NO_UDP: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Stops sending effects and leaves the controller with loose triggers.
+pub fn stop() {
+    STOP.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(60));
+    reset_controller_on_exit();
+}
 
 pub static MODULE: AtomicUsize = AtomicUsize::new(0);
 
@@ -29,6 +42,10 @@ pub struct Shared {
     pub telemetry_packets: AtomicU64,
     pub input_reports: AtomicU64,
     pub output_reports: AtomicU64,
+    pub haptics: Mutex<HapticFrame>,
+    pub usb: AtomicBool,
+    pub hd_wanted: AtomicBool,
+    pub hd_active: AtomicBool,
 }
 
 struct ResetTarget {
@@ -83,8 +100,12 @@ fn start() -> Arc<Shared> {
         telemetry_packets: AtomicU64::new(0),
         input_reports: AtomicU64::new(0),
         output_reports: AtomicU64::new(0),
+        haptics: Mutex::new(HapticFrame::default()),
+        usb: AtomicBool::new(false),
+        hd_wanted: AtomicBool::new(cfg.hd_haptics),
+        hd_active: AtomicBool::new(false),
     });
-    {
+    if !NO_UDP.load(Ordering::Relaxed) {
         let s = shared.clone();
         let (port, fwd) = (cfg.udp_port, cfg.udp_forward_port);
         let _ = std::thread::Builder::new()
@@ -211,8 +232,11 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
     let mut last_stats = Instant::now();
     let clock0 = Instant::now();
     let mut last_mode = (false, false);
+    let app = APP_MODE.load(Ordering::Relaxed);
+    // Steam also writes to the controller, so repeat our state often enough to win.
+    let resend = Duration::from_millis(if app { 100 } else { 1000 });
 
-    loop {
+    while !STOP.load(Ordering::SeqCst) {
         if last_cfg_check.elapsed() > Duration::from_secs(1) {
             last_cfg_check = Instant::now();
             let mtime = std::fs::metadata(config_path()).and_then(|m| m.modified()).ok();
@@ -223,6 +247,7 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
                     controls.enabled = c.enabled;
                 }
                 shared.hide_other_pads.store(c.hide_other_pads, Ordering::Relaxed);
+                shared.hd_wanted.store(c.hd_haptics, Ordering::Relaxed);
                 engine.cfg = c.clone();
                 cfg = c;
                 log::write("config reloaded");
@@ -231,10 +256,12 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
 
         if dev.is_none() {
             set_connected(shared, false);
+            shared.usb.store(false, Ordering::Relaxed);
             if last_scan.map_or(true, |t| t.elapsed() > Duration::from_secs(1)) {
                 last_scan = Some(Instant::now());
                 dev = open_first();
-                if dev.is_some() {
+                if let Some(d) = &dev {
+                    shared.usb.store(!d.info.bluetooth, Ordering::Relaxed);
                     last_sent = None;
                     last_kind = None;
                     set_connected(shared, true);
@@ -255,7 +282,7 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
                         log::write(&format!("input report format: {kind:?}"));
                         last_kind = Some(kind);
                     }
-                    let (filtered, event) = controls.process(&pad);
+                    let (filtered, event) = if app { (pad, controls.tap_mute(&pad)) } else { controls.process(&pad) };
                     let gamepad = map_pad(&filtered);
                     if let Ok(mut g) = shared.pad.lock() {
                         if g.state.gamepad != gamepad || !g.connected {
@@ -305,6 +332,10 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
                 clock: now.duration_since(clock0).as_secs_f32(),
             };
             let mut out = engine.update(&inputs);
+            out.hd = shared.hd_active.load(Ordering::Relaxed);
+            if let Ok(mut h) = shared.haptics.lock() {
+                *h = engine.haptics;
+            }
             let mode = (engine.diag.active, engine.diag.paused);
             if mode != last_mode {
                 log::write(match mode {
@@ -328,7 +359,7 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
                 }
             }
             let changed = last_sent.map_or(true, |s| s != out);
-            if changed || now.duration_since(last_send) > Duration::from_secs(1) {
+            if changed || now.duration_since(last_send) > resend {
                 let bytes = report::build(&out, d.info.bluetooth, seq);
                 seq = seq.wrapping_add(1) & 0x0F;
                 match d.write(&bytes) {

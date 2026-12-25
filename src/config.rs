@@ -31,6 +31,7 @@ pub struct Config {
     pub brake_start_zone: u8,
     pub brake_min: u8,
     pub brake_max: u8,
+    pub brake_speed: u8,
     pub throttle_start_zone: u8,
     pub throttle_min: u8,
     pub throttle_max: u8,
@@ -46,6 +47,7 @@ pub struct Config {
     pub rev_limiter_fraction: f32,
     pub rev_limiter_amplitude: u8,
     pub rev_limiter_frequency: u8,
+    pub shift_kick: bool,
     pub menu_triggers: bool,
 
     pub road: f32,
@@ -62,6 +64,8 @@ pub struct Config {
     pub throttle_gate: bool,
     pub coast_vibration: f32,
     pub smoothing_ms: f32,
+    pub hd_haptics: bool,
+    pub hd_engine: f32,
 
     pub rpm_lightbar: bool,
     pub color: [u8; 3],
@@ -87,6 +91,7 @@ impl Config {
             brake_start_zone: 1,
             brake_min: 1,
             brake_max: 6,
+            brake_speed: 2,
             throttle_start_zone: 2,
             throttle_min: 2,
             throttle_max: 4,
@@ -95,17 +100,18 @@ impl Config {
             lockup_amplitude: 5,
             lockup_frequency: 30,
             wheelspin_vibration: true,
-            wheelspin_threshold: 0.2,
+            wheelspin_threshold: 0.35,
             wheelspin_amplitude: 5,
             wheelspin_frequency: 50,
             rev_limiter: true,
-            rev_limiter_fraction: 0.96,
+            rev_limiter_fraction: 0.97,
             rev_limiter_amplitude: 6,
             rev_limiter_frequency: 22,
+            shift_kick: true,
             menu_triggers: false,
             road: 0.5,
             impact: 0.7,
-            impact_threshold: 1.0,
+            impact_threshold: 0.45,
             engine: 0.0,
             shift: 0.5,
             shift_ms: 70.0,
@@ -115,8 +121,10 @@ impl Config {
             pause_detection: true,
             quiet_when_stopped: true,
             throttle_gate: true,
-            coast_vibration: 0.0,
+            coast_vibration: 0.6,
             smoothing_ms: 60.0,
+            hd_haptics: true,
+            hd_engine: 0.12,
             rpm_lightbar: true,
             color: [0, 40, 255],
         };
@@ -126,6 +134,7 @@ impl Config {
                 preset,
                 vibration_power: 0.35,
                 brake_max: 4,
+                brake_speed: 1,
                 throttle_min: 1,
                 throttle_max: 3,
                 lockup_amplitude: 3,
@@ -133,7 +142,7 @@ impl Config {
                 rev_limiter_amplitude: 4,
                 road: 0.4,
                 impact: 0.5,
-                impact_threshold: 1.2,
+                impact_threshold: 0.6,
                 shift: 0.35,
                 slip: 0.25,
                 game_rumble: 0.2,
@@ -153,7 +162,7 @@ impl Config {
                 rev_limiter_amplitude: 8,
                 road: 0.65,
                 impact: 1.0,
-                impact_threshold: 0.8,
+                impact_threshold: 0.35,
                 engine: 0.1,
                 shift: 0.8,
                 shift_ms: 90.0,
@@ -169,7 +178,8 @@ impl Config {
 pub const DEFAULT_INI: &str = "\
 ; DiRT Rally 2.0 DualSense mod
 ; The file is reloaded automatically while the game runs.
-; In game: hold PS + D-pad Up/Down to change intensity, PS + Options to toggle the mod.
+; App mode: tap the mute button to cycle strength 100% > 60% > 30% > off.
+; DLL mode: hold PS + D-pad Up/Down to change intensity, PS + Options to toggle.
 
 [general]
 ; soft | medium | strong
@@ -189,6 +199,8 @@ log = true
 ;brake_start_zone = 1
 ;brake_min = 1
 ;brake_max = 6
+; how many levels softer the brake is at low speed
+;brake_speed = 2
 ;throttle_start_zone = 2
 ;throttle_min = 2
 ;throttle_max = 4
@@ -197,20 +209,21 @@ log = true
 ;lockup_amplitude = 5
 ;lockup_frequency = 30
 ;wheelspin_vibration = true
-;wheelspin_threshold = 0.2
+;wheelspin_threshold = 0.35
 ;wheelspin_amplitude = 5
 ;wheelspin_frequency = 50
 ;rev_limiter = true
-;rev_limiter_fraction = 0.96
+;rev_limiter_fraction = 0.97
 ;rev_limiter_amplitude = 6
 ;rev_limiter_frequency = 22
+;shift_kick = true
 ;menu_triggers = false
 
 ; Vibration parts: 0.0..1.0
 [haptics]
 ;road = 0.5
 ;impact = 0.7
-;impact_threshold = 1.0
+;impact_threshold = 0.45
 ;engine = 0.0
 ;shift = 0.5
 ;shift_ms = 70
@@ -220,8 +233,11 @@ log = true
 ;pause_detection = true
 ;quiet_when_stopped = true
 ;throttle_gate = true
-;coast_vibration = 0.0
+;coast_vibration = 0.6
 ;smoothing_ms = 60
+; fine haptics through the controller's audio channels (USB cable, app mode only)
+;hd_haptics = true
+;hd_engine = 0.12
 
 [lightbar]
 rpm_lightbar = true
@@ -332,6 +348,10 @@ impl Config {
             "triggers.brake_start_zone" => set!(self.brake_start_zone, u8v()),
             "triggers.brake_min" => set!(self.brake_min, u8v()),
             "triggers.brake_max" => set!(self.brake_max, u8v()),
+            "triggers.brake_speed" => set!(self.brake_speed, u8v()),
+            "triggers.shift_kick" => set!(self.shift_kick, bv()),
+            "haptics.hd_haptics" => set!(self.hd_haptics, bv()),
+            "haptics.hd_engine" => set!(self.hd_engine, f32v()),
             "triggers.throttle_start_zone" => set!(self.throttle_start_zone, u8v()),
             "triggers.throttle_min" => set!(self.throttle_min, u8v()),
             "triggers.throttle_max" => set!(self.throttle_max, u8v()),
@@ -375,6 +395,7 @@ impl Config {
         for v in [
             &mut self.brake_min,
             &mut self.brake_max,
+            &mut self.brake_speed,
             &mut self.throttle_min,
             &mut self.throttle_max,
             &mut self.lockup_amplitude,
@@ -399,6 +420,7 @@ impl Config {
             &mut self.slip,
             &mut self.game_rumble,
             &mut self.coast_vibration,
+            &mut self.hd_engine,
         ] {
             *v = v.clamp(0.0, 1.0);
         }

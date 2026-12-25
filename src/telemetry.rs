@@ -69,7 +69,8 @@ impl Telemetry {
             time: f(IDX_TIME),
             speed: f(IDX_SPEED),
             susp_pos: arr(IDX_SUSP_POS),
-            susp_vel: arr(IDX_SUSP_VEL),
+            // The game sends mm/s; everything else here is in metres.
+            susp_vel: arr(IDX_SUSP_VEL).map(|v| v / 1000.0),
             wheel_speed: arr(IDX_WHEEL_SPEED),
             throttle: f(IDX_THROTTLE).clamp(0.0, 1.0),
             steer: f(IDX_STEER).clamp(-1.0, 1.0),
@@ -90,7 +91,7 @@ impl Telemetry {
         fields[IDX_TIME] = self.time;
         fields[IDX_SPEED] = self.speed;
         fields[IDX_SUSP_POS..IDX_SUSP_POS + 4].copy_from_slice(&self.susp_pos);
-        fields[IDX_SUSP_VEL..IDX_SUSP_VEL + 4].copy_from_slice(&self.susp_vel);
+        fields[IDX_SUSP_VEL..IDX_SUSP_VEL + 4].copy_from_slice(&self.susp_vel.map(|v| v * 1000.0));
         fields[IDX_WHEEL_SPEED..IDX_WHEEL_SPEED + 4].copy_from_slice(&self.wheel_speed);
         fields[IDX_THROTTLE] = self.throttle;
         fields[IDX_STEER] = self.steer;
@@ -155,7 +156,10 @@ mod tests {
         let bytes = t.to_bytes();
         assert_eq!(bytes.len(), 264);
         let p = Telemetry::parse(&bytes).unwrap();
-        assert_eq!(p, t);
+        for i in 0..4 {
+            assert!((p.susp_vel[i] - t.susp_vel[i]).abs() < 1e-5);
+        }
+        assert_eq!(Telemetry { susp_vel: t.susp_vel, ..p }, t);
     }
 
     #[test]

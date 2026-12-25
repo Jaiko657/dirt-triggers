@@ -10,6 +10,13 @@ struct Logger {
     enabled: bool,
 }
 
+static ECHO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Also print log lines to the console.
+pub fn echo(on: bool) {
+    ECHO.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
 
 pub fn init(path: Option<PathBuf>, enabled: bool) {
@@ -26,6 +33,9 @@ pub fn init(path: Option<PathBuf>, enabled: bool) {
 }
 
 pub fn write(msg: &str) {
+    if ECHO.load(std::sync::atomic::Ordering::Relaxed) && !msg.starts_with("stats:") {
+        println!("{msg}");
+    }
     if let Ok(mut g) = LOGGER.try_lock() {
         if let Some(l) = g.as_mut() {
             if !l.enabled {

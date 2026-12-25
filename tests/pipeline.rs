@@ -39,7 +39,7 @@ fn udp_bytes_to_bluetooth_report() {
     assert!(verify_bt_output(&r));
     assert_eq!(r[3 + OFFSET_LEFT_TRIGGER], MODE_VIBRATION);
 
-    let out = step(&mut engine, &packet(15.0, [15.0; 4], 1.0, 0.0, 2.0, 7450.0));
+    let out = step(&mut engine, &packet(15.0, [15.0; 4], 1.0, 0.0, 3.0, 7450.0));
     let r = build_usb(&out);
     assert_eq!(r[1 + OFFSET_RIGHT_TRIGGER], MODE_VIBRATION);
 }

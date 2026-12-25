@@ -2,8 +2,12 @@ pub mod config;
 pub mod controls;
 pub mod dualsense;
 pub mod effects;
+#[cfg(feature = "app")]
+pub mod haptics_audio;
 pub mod log;
 pub mod runtime;
+pub mod setup;
+pub mod synth;
 pub mod telemetry;
 pub mod udp;
 pub mod xinput;

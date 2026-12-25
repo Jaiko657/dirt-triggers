@@ -35,7 +35,7 @@ if (-not $DllPath) {
         if (Test-Path $c) { $DllPath = (Resolve-Path $c).Path; break }
     }
 }
-if (-not $DllPath -or -not (Test-Path $DllPath)) { throw "xinput9_1_0.dll not found. Build with 'cargo build --release' or pass -DllPath" }
+if (-not $DllPath -or -not (Test-Path $DllPath)) { throw "xinput9_1_0.dll not found. Build with 'cargo build --release --lib --no-default-features' or pass -DllPath" }
 
 if (Get-Process -Name dirtrally2 -ErrorAction SilentlyContinue) { throw "Close DiRT Rally 2.0 before installing" }
 
