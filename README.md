@@ -25,16 +25,20 @@ PS4 controllers work in the game through Steam Input, without these effects.
 - Windows 10 or 11
 - DiRT Rally 2.0 on Steam
 - A DualSense or DualSense Edge controller (a USB cable gives the best result)
-- [Rust](https://rustup.rs) to build it
 
 ## Install
 
-```
-cargo build --release
-```
+Download the zip from the [latest release](https://github.com/Jaiko657/dirt-triggers/releases/latest) and unzip
+`dirt-triggers.exe` into a folder of its own, for example `%LOCALAPPDATA%\dirt-triggers`. Its settings file and log are
+written next to it.
 
-Copy `target/release/dirt-triggers.exe` to a folder of its own, for example `%LOCALAPPDATA%\dirt-triggers`.
-Its settings file and log are written next to it.
+The exe is not code-signed, so Windows SmartScreen may warn the first time you run it (More info > Run anyway), and some
+antivirus programs are wary of small unsigned programs. Each release lists the file's SHA-256 so you can check your
+download. If you would rather not run a downloaded exe, build it yourself with [Rust](https://rustup.rs):
+
+```
+cargo build --release      # target/release/dirt-triggers.exe
+```
 
 ## Set up
 

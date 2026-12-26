@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "dr2-dualsense"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "cpal",
  "windows-sys",

@@ -1,6 +1,6 @@
 [package]
 name = "dr2-dualsense"
-version = "0.4.0"
+version = "1.0.0"
 edition = "2021"
 description = "DualSense adaptive triggers and haptics mod for DiRT Rally 2.0"
 license = "MIT"
@@ -46,6 +46,7 @@ windows-sys = { version = "0.59", features = [
 opt-level = 3
 lto = true
 codegen-units = 1
+strip = true
 
 [features]
 default = ["app"]
