@@ -88,7 +88,12 @@ fn start_follower() {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let Ok(exe) = std::env::current_exe() else { return };
     let line = format!("\"{}\" --follow", exe.display()).replace('\'', "''");
-    let script = format!("Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{line}'}} | Out-Null");
+    // CreateFlags 8 is DETACHED_PROCESS: without it the new process gets a console, and where
+    // Windows Terminal is the default terminal that shows up as a window flashing on screen.
+    let script = format!(
+        "$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{{CreateFlags=[uint32]8}}; \
+         Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{line}'; ProcessStartupInformation=$s}} | Out-Null"
+    );
     let r = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .stdin(Stdio::null())
