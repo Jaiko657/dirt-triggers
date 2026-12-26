@@ -1,6 +1,7 @@
 //! dirt-triggers: runs next to DiRT Rally 2.0 and drives the DualSense. Nothing is loaded into the game.
+use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -80,38 +81,66 @@ fn is_our_dll(path: &Path) -> bool {
     std::fs::read(path).is_ok_and(|b| b.windows(17).any(|w| w == b"dr2_dualsense.ini"))
 }
 
+/// Starts a copy of this program outside Steam's process tree. With Steam Input on, Steam hides
+/// the PS5 controller from everything it launches, this program included, so the effects must
+/// run in a process Steam did not start. WMI creates it from its own service process.
+fn start_follower() {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let line = format!("\"{}\" --follow", exe.display()).replace('\'', "''");
+    let script = format!("Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{line}'}} | Out-Null");
+    let r = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    // No log here: the log file belongs to the effects process.
+    let _ = r;
+}
+
+/// The effects process started by `start_follower`: waits for the game, stops with it.
+fn follow() -> i32 {
+    unsafe { FreeConsole() };
+    if !first_instance() {
+        return 1;
+    }
+    start_effects(false);
+    let mut seen = false;
+    let mut last_seen = Instant::now();
+    // Two minutes for the game to appear, then 8 seconds of grace once it has gone.
+    while last_seen.elapsed() < Duration::from_secs(if seen { 8 } else { 120 }) {
+        if game_running() {
+            seen = true;
+            last_seen = Instant::now();
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    log::write(if seen { "game closed" } else { "game never appeared" });
+    runtime::stop();
+    0
+}
+
 /// Runs Steam's %command%. The game must start even if everything of ours fails.
 fn wrap(args: &[String]) -> i32 {
     unsafe { FreeConsole() };
     let ours_in_game = Path::new(&args[0]).parent().is_some_and(|d| is_our_dll(&d.join(DLL)));
-    let active = !ours_in_game && first_instance();
-    if active {
-        let _ = std::panic::catch_unwind(|| start_effects(false));
-        match setup::enable_telemetry(20777) {
-            Ok(m) => log::write(&m),
-            Err(e) => log::write(&format!("telemetry setup failed: {e}")),
-        }
+    if !ours_in_game {
+        let _ = setup::enable_telemetry(20777);
+        start_follower();
     }
-    let code = match Command::new(&args[0]).args(&args[1..]).spawn().and_then(|mut c| c.wait()) {
+    // FreeConsole above leaves our standard handles invalid, and inheriting them makes the spawn fail.
+    let spawned = Command::new(&args[0])
+        .args(&args[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match spawned.and_then(|mut c| c.wait()) {
         Ok(s) => s.code().unwrap_or(0),
-        Err(e) => {
-            log::write(&format!("could not start {}: {e}", args[0]));
-            1
-        }
-    };
-    if active {
-        // Some launchers hand over to a second process, so give it a moment to appear.
-        let mut last_seen = Instant::now();
-        while last_seen.elapsed() < Duration::from_secs(8) {
-            if game_running() {
-                last_seen = Instant::now();
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
-        log::write("game closed");
-        runtime::stop();
+        Err(_) => 1,
     }
-    code
 }
 
 fn check() {
@@ -248,6 +277,7 @@ fn main() {
             0
         }
         Some("--demo") => demo(),
+        Some("--follow") => follow(),
         Some(a) if a.starts_with('-') || a.starts_with('/') => {
             println!("{HELP}");
             0

@@ -2,8 +2,11 @@
 
 PS5 controller trigger effects and haptics for **DiRT Rally 2.0** on PC. It runs next to the game and loads nothing into it.
 
-Based on [mixadze1/dr2-dualsense](https://github.com/mixadze1/dr2-dualsense) (MIT). Test recordings from
+A fork of [mixadze1/dr2-dualsense](https://github.com/mixadze1/dr2-dualsense) (MIT), which wrote the controller,
+telemetry and effects code this is built on. Test recordings from
 [Lyx20010228/rally-dualsense](https://github.com/Lyx20010228/rally-dualsense) (MIT).
+
+Not affiliated with Codemasters, Electronic Arts, Sony or Valve.
 
 ## What you feel
 
@@ -17,13 +20,31 @@ Based on [mixadze1/dr2-dualsense](https://github.com/mixadze1/dr2-dualsense) (MI
 By USB cable the grips use the controller's fine haptics. By Bluetooth they use normal rumble.
 PS4 controllers work in the game through Steam Input, without these effects.
 
+## You need
+
+- Windows 10 or 11
+- DiRT Rally 2.0 on Steam
+- A DualSense or DualSense Edge controller (a USB cable gives the best result)
+- [Rust](https://rustup.rs) to build it
+
+## Install
+
+```
+cargo build --release
+```
+
+Copy `target/release/dirt-triggers.exe` to a folder of its own, for example `%LOCALAPPDATA%\dirt-triggers`.
+Its settings file and log are written next to it.
+
 ## Set up
 
-1. Install the game and start it once.
+1. Install the game and start it once, then close it.
 2. Run `dirt-triggers --setup`. It switches on telemetry (keeping a backup) and prints the Steam launch option to paste.
-3. Follow the two controller settings it prints.
+3. In Steam, open the game's Properties > Controller and choose **Enable Steam Input**.
+4. In the game's controller settings, turn vibration off. This app does it instead.
 
-After that, just start the game from Steam. Do not run DS4Windows or DSX at the same time.
+After that, just start the game from Steam. The game shows the controller as an Xbox controller; that is Steam Input
+and is expected. Do not run DS4Windows or DSX at the same time.
 
 `dirt-triggers --demo` plays every effect without the game. `dirt-triggers --check` shows what is working.
 
@@ -31,6 +52,22 @@ After that, just start the game from Steam. Do not run DS4Windows or DSX at the 
 
 Tap the **mute button** to step through 100%, 60%, 30% and off. For more, edit `dr2_dualsense.ini` next to the program;
 changes apply immediately.
+
+## If something is wrong
+
+- **No effects:** run `dirt-triggers --check` with the game closed. Then look at `dr2_dualsense.log` next to the program.
+  Effects only run while you are driving, not in menus or replays.
+- **The game does not start from Steam:** remove the launch option to confirm the game itself starts, then paste it again
+  exactly as `--setup` printed it, with the quotes.
+- **Controller not found:** close DS4Windows, DSX and Sony's firmware updater.
+
+## How it works
+
+The game sends its telemetry to `127.0.0.1:20777` about 80 times a second. The app reads it, works out the effects and
+writes them straight to the controller, while Steam Input carries your steering and buttons to the game as usual.
+
+With Steam Input on, Steam hides the PS5 controller from every program it starts. So the Steam launch option only starts
+the game; the effects run in a second copy of the app (`--follow`) that is started outside Steam and stops with the game.
 
 ## Build and test
 
@@ -51,3 +88,11 @@ unknown, so the app above is the default. Build with `cargo build --release --li
 - Suspension speed was read in the wrong unit (mm/s as m/s), which held rumble at maximum for most of a stage.
 - Crashes are detected from sudden deceleration, and hits, slides and shifts are no longer muted off the throttle.
 - New: standalone app, fine haptics, speed-sensitive brake, gear kick, handbrake scrub, tests on real recordings.
+
+## Status
+
+Tested with a DualSense over USB in time trial. Bluetooth, the DualSense Edge and online modes have not been tested.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The recordings in `fixtures/` have their own notice in `fixtures/README.md`.

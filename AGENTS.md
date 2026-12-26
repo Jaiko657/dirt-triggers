@@ -1,0 +1,42 @@
+# Notes for coding agents
+
+Windows-only Rust project. It drives a PS5 DualSense from DiRT Rally 2.0's UDP telemetry. Read `README.md` first.
+
+## Commands
+
+```
+cargo build --release --bin dirt-triggers   # the app
+cargo build && cargo test                   # tests need the debug build first (tests/dll_exports.rs loads the DLL)
+cargo run --release --example replay        # what the recorded drives would feel like
+cargo build --release --lib --no-default-features   # the optional DLL
+```
+
+## Layout
+
+- `src/app/main.rs`: the `dirt-triggers` program: `--setup`, `--demo`, `--check`, `--follow`, and the Steam launch wrapper.
+- `src/runtime.rs`: telemetry thread and controller thread, shared by the app and the DLL.
+- `src/effects.rs`: telemetry in, trigger and haptic state out. All feel tuning is here and in `src/config.rs`.
+- `src/telemetry.rs`, `src/udp.rs`: the game's 264-byte packet.
+- `src/dualsense/`: HID device, output reports, trigger effect encodings.
+- `src/haptics_audio.rs`, `src/synth.rs`: USB fine haptics, played as audio on the controller's channels 3 and 4.
+- `src/setup.rs`: switches on telemetry in the game's `hardware_settings_config.xml`.
+- `src/xinput.rs`, `src/lib.rs`: the DLL mode, a stand-in `xinput9_1_0.dll`. That is why the library has that name.
+- `fixtures/`: real recorded drives. `tests/recordings.rs` checks the effects against them.
+
+## Things that are easy to break
+
+- **Steam hides the controller.** With Steam Input on, anything Steam starts cannot see the DualSense. The launch wrapper
+  must not open the controller itself; it starts `--follow` outside Steam's process tree. Keep it that way.
+- **The game must always start.** In the wrapper, nothing of ours may stop the game command from running.
+- **No console in the wrapper.** After `FreeConsole` the standard handles are invalid, so child processes need explicit
+  `Stdio::null()`.
+- **Units.** Suspension velocity in the packet is mm/s. Check any new telemetry field against `fixtures/` before using it.
+- **Feel changes need the recordings.** Run `cargo test` and the `replay` example before and after, and say in the commit
+  what changed in the numbers. Nobody can review a feel change from code alone.
+- **One instance.** The named mutex `dirt-triggers-running` decides who owns the controller and UDP port 20777.
+
+## Conventions
+
+- No new dependencies without a good reason; the app is one small exe.
+- Keep user-facing text short and plain. Log lines go through `log::write`.
+- The original author's copyright line in `LICENSE` stays.
