@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::recorder::{self, field, Ends, F_DISTANCE, F_LAP_TIME, F_TRACK_LENGTH, F_Z};
 use crate::ghosts::{self, Ghost};
 use crate::runs::{self, Run, Source};
+use crate::swap::Racer;
 use crate::{gamedata, log, maps, notes};
 
 const PAGE: &str = include_str!("live.html");
@@ -200,8 +201,24 @@ fn map_json(length: f32, start_z: f32) -> String {
     maps::find(length, start_z).map_or_else(|| "\"map\":null".into(), |m| format!("\"map\":{{\"place\":\"{}\",\"route\":{}}}", m.place, m.route))
 }
 
+/// `"race":` for the ghost to race in the game: the one chosen for the next start, the one at the
+/// last start and how that went, and whether it is in the game now. Null if that is not set up.
+fn race_json(racer: Option<&Racer>) -> String {
+    let Some(r) = racer else { return "\"race\":null".into() };
+    let mut out = format!("\"race\":{{\"now\":{},\"next\":", r.racing());
+    runs::text(&mut out, &r.next().unwrap_or_default());
+    let (id, message) = r.last().unwrap_or_default();
+    out.push_str(",\"last\":");
+    runs::text(&mut out, &id);
+    out.push_str(",\"message\":");
+    runs::text(&mut out, &message);
+    out.push('}');
+    out
+}
+
 /// Every stage that can be explored, and a line about every run.
-fn stages_json(library: &Mutex<Library>, dir: &Path) -> String {
+fn stages_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> String {
+    let can = racer.map(Racer::choices).unwrap_or_default();
     let (mut all, ghosts) = library.lock().map(|mut l| (l.all(dir), l.ghosts(dir))).unwrap_or_default();
     // The run just driven is only saved when the next one starts, but it is the one to look at.
     all.extend(recorder::current(dir));
@@ -212,7 +229,7 @@ fn stages_json(library: &Mutex<Library>, dir: &Path) -> String {
             stages.push((e.length(), e.start_z(), name));
         }
     }
-    let mut out = String::from("{\"stages\":[");
+    let mut out = format!("{{{},\"stages\":[", race_json(racer));
     for (i, (length, z, name)) in stages.iter().enumerate() {
         out.push_str(if i > 0 { ",{\"name\":" } else { "{\"name\":" });
         runs::text(&mut out, name);
@@ -228,7 +245,9 @@ fn stages_json(library: &Mutex<Library>, dir: &Path) -> String {
         runs::text(&mut out, &g.run.car);
         out.push_str(",\"date\":");
         runs::text(&mut out, &g.date);
-        let _ = write!(out, ",{},\"fin\":true,\"time\":{:.3},\"dist\":{:.0}}},", source(&g.run), g.run.clock_end, g.run.distance);
+        // The time tells whether the save still has this ghost under this number.
+        let can = can.get(&g.run.id).is_some_and(|t| (t - g.run.clock_end).abs() < 0.002);
+        let _ = write!(out, ",{},\"can\":{can},\"fin\":true,\"time\":{:.3},\"dist\":{:.0}}},", source(&g.run), g.run.clock_end, g.run.distance);
     }
     for (path, e) in &all {
         out.push_str("{\"id\":");
@@ -329,7 +348,7 @@ struct Request<'a> {
 
 /// Reads a request, if it is addressed to this computer by its own name. Checking the name keeps
 /// other web sites from reading the page through a DNS trick, and checking where a POST comes
-/// from keeps them from writing notes.
+/// from keeps them from writing notes or choosing ghosts.
 fn wanted(headers: &str) -> Option<Request<'_>> {
     let mut lines = headers.lines();
     let mut first = lines.next()?.split(' ');
@@ -366,7 +385,7 @@ fn serve(mut c: TcpStream, library: &Mutex<Library>, dirs: &Dirs) -> io::Result<
     let json = "application/json";
     let missing = |c: &mut TcpStream| respond(c, "404 Not Found", "text/plain", "not found");
     if request.post {
-        if request.path != "/note" {
+        if !["/note", "/race"].contains(&request.path) {
             return missing(&mut c);
         }
         if request.length > LONGEST_REQUEST {
@@ -380,6 +399,16 @@ fn serve(mut c: TcpStream, library: &Mutex<Library>, dirs: &Dirs) -> io::Result<
             got.extend_from_slice(&buf[..n]);
         }
         let note = String::from_utf8_lossy(&got[body..body + request.length]).into_owned();
+        if request.path == "/race" {
+            return match Racer::new(&dirs.home).ok_or_else(|| io::Error::other("not set up")).and_then(|r| r.choose(note.trim())) {
+                Ok(true) => respond(&mut c, "200 OK", "text/plain", "saved"),
+                Ok(false) => respond(&mut c, "400 Bad Request", "text/plain", "this ghost cannot be raced"),
+                Err(e) => {
+                    log::write(&format!("live map: cannot choose a ghost: {e}"));
+                    respond(&mut c, "500 Internal Server Error", "text/plain", "cannot save")
+                }
+            };
+        }
         // One at a time: saving reads and rewrites the file.
         let saved = library.lock().map_err(|_| io::Error::other("poisoned")).and_then(|_one| notes::save(&dirs.runs, &note));
         return match saved {
@@ -395,7 +424,7 @@ fn serve(mut c: TcpStream, library: &Mutex<Library>, dirs: &Dirs) -> io::Result<
         "/" => respond(&mut c, "200 OK", "text/html; charset=utf-8", PAGE),
         "/explore.js" => respond(&mut c, "200 OK", "text/javascript; charset=utf-8", EXPLORE),
         "/stage" => respond(&mut c, "200 OK", json, &stage_json(library, &dirs.runs)),
-        "/stages" => respond(&mut c, "200 OK", json, &stages_json(library, &dirs.runs)),
+        "/stages" => respond(&mut c, "200 OK", json, &stages_json(library, &dirs.runs, Racer::new(&dirs.home).as_ref())),
         "/notes" => match notes::json(&dirs.runs) {
             Ok(n) => respond(&mut c, "200 OK", json, &n),
             Err(_) => respond(&mut c, "500 Internal Server Error", "text/plain", "cannot read the notes"),
@@ -419,11 +448,12 @@ fn serve(mut c: TcpStream, library: &Mutex<Library>, dirs: &Dirs) -> io::Result<
     }
 }
 
-/// Where the runs and the maps are.
+/// Where the runs and the maps are, and the program itself.
 #[derive(Clone)]
 pub struct Dirs {
     pub runs: PathBuf,
     pub maps: PathBuf,
+    pub home: PathBuf,
 }
 
 /// Serves the page for as long as the program runs.
@@ -529,7 +559,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let ghost_file = dir.join(ghosts::FILE);
-        let dirs = Dirs { maps: dir.join("maps"), runs: dir };
+        let dirs = Dirs { maps: dir.join("maps"), home: dir.clone(), runs: dir };
         let again = dirs.clone();
         std::thread::spawn(move || accept(listener, dirs));
         let talk = |port: u16, request: &str, rest: &str| {

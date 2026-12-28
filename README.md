@@ -100,6 +100,16 @@ In the menus, or when you pause and press **E**, the page turns into a place to 
 
 It goes back to the live map as soon as you drive. Notes are in `runs/notes.tsv`.
 
+### Race one of the game's own ghosts
+
+The game always shows your fastest ghost. To chase another one, pick it in Explore and press **Race this ghost in the
+game**, then close the game and start it from Steam. That one start is offline (only the game, not your PC), because online
+the game goes back to your fastest ghost. When you close the game your own ghosts are put back, except where you just drove a
+better one, and the next start is online again.
+
+Any car whose own ghost on that stage is faster shows the one you picked. This changes the game's save, which is encrypted.
+The key does not come with the program: without it in `ghost-key.txt` next to the program, the button is not there.
+
 ## Your runs
 
 Every stage run of 10 seconds or more is saved in the `runs` folder next to the program (the newest 100

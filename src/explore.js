@@ -148,13 +148,29 @@ function listSide() {
   };
   const find = el('input', { type: 'search', value: X.search || '', placeholder: 'Find a stage', ariaLabel: 'Find a stage', oninput: () => { X.search = find.value; fill(find.value.trim().toLowerCase()); } });
   fill(find.value.trim().toLowerCase());
-  return [el('h2', { textContent: 'Stages' }), find, all];
+  return [...raceState(), el('h2', { textContent: 'Stages' }), find, all];
+}
+// ---- racing a ghost in the game itself ----
+async function race(id) {
+  try { const r = await fetch('race', { method: 'POST', body: id }); if (!r.ok) throw 0; } catch { $('xsaved').textContent = 'Not saved'; return; }
+  await loadList();
+}
+const ghostName = id => { const r = X.list.runs.find(r => r.id === id); return r ? clock(r.time) + ' at ' + shortName(r.stage) : 'A ghost'; };
+// What is set up, whichever stage you are looking at.
+function raceState() {
+  const r = X.list.race;
+  if (!r) return [];
+  const out = [];
+  if (r.now && r.message === 'ok') out.push(el('p', { className: 'race' }, el('b', { textContent: ghostName(r.last) }), ' is in the game now. The game stays offline until you close it, and then your own ghost comes back.'));
+  else if (r.message && r.message !== 'ok') out.push(el('p', { className: 'race' }, r.last ? 'The ghost was not put in: ' + r.message + '.' : r.message + '.'));
+  if (r.next) out.push(el('p', { className: 'race' }, el('b', { textContent: ghostName(r.next) }), (r.now ? ' is next. Close the game' : ' is ready. Close the game if it is open') + ' and start it from Steam. That start is offline, so times will not reach the leaderboard. ', el('button', { className: 'link', textContent: 'Cancel', onclick: () => race('') })));
+  return out;
 }
 function stageSide() {
   const s = X.stage, runs = runsOf(s.name), best = runs.find(r => r.fin && !r.rough), first = runs[0], id = r => r && r.id;
   const mine = notes.filter(n => n.stage === s.name), spots = mine.filter(n => !n.run).sort((a, b) => a.d - b.d);
   const back = el('button', { className: 'link', textContent: '\u2039 All stages', onclick: () => { saveEditor(); X.stage = null; X.world = X.base = X.run = X.other = X.shape = null; X.asked++; X.playing = false; side(); } });
-  const out = [back, el('h2', { textContent: shortName(s.name) }), el('p', { className: 'muted', textContent: groupOf(s.name) + ', ' + (s.len / 1000).toFixed(1) + ' km' + (runs.length ? '' : '. You have not driven it yet.') })];
+  const out = [back, ...raceState(), el('h2', { textContent: shortName(s.name) }), el('p', { className: 'muted', textContent: groupOf(s.name) + ', ' + (s.len / 1000).toFixed(1) + ' km' + (runs.length ? '' : '. You have not driven it yet.') })];
   if (X.base && X.base.drawn) out.push(el('p', { className: 'muted', textContent: 'This map is traced from a picture, so it is only roughly right. Finish the stage once and your own line takes its place.' }));
   if (!s.map && !runs.length) out.push(el('p', { className: 'muted', textContent: 'No map of this stage yet. Drive it once and it appears here.' }));
   if (runs.length) out.push(el('h3', { textContent: 'Runs' }), ...runs.map(r => {
@@ -168,6 +184,8 @@ function stageSide() {
       id(X.run) === r.id || r.rough || X.run && X.run.rough ? null : el('button', { className: 'versus' + (id(X.other) === r.id ? ' on' : ''), title: 'Compare with this run', ariaPressed: String(id(X.other) === r.id), textContent: 'vs', onclick: versus }));
   }));
   if (X.run && X.run.ghost) out.push(el('p', { className: 'muted', textContent: X.run.rough ? 'This ghost from the game has the right path and stage time, but its times along the way are not reliable, so it cannot be replayed or compared.' : 'A ghost from the game has the path and the times, but no speed, gears or pedals.' }));
+  const chosen = X.run && X.list.runs.find(r => r.id === X.run.id);
+  if (chosen && chosen.can && X.list.race.next !== chosen.id) out.push(el('button', { className: 'add', textContent: 'Race this ghost in the game', onclick: () => race(chosen.id) }), el('p', { className: 'muted', textContent: 'The next start of the game shows it in every car whose own ghost here is faster.' }));
   if (X.run) {
     const n = mine.find(n => n.run === X.run.id);
     out.push(el('h3', { textContent: 'Note on this run' }), noteBox({ id: n ? n.id : 'run-' + X.run.id, stage: s.name, run: X.run.id, d: '', x: '', z: '', text: n ? n.text : '' }, 'What went well, what to try next'));

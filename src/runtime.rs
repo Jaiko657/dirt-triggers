@@ -157,7 +157,7 @@ fn start() -> Arc<Shared> {
         // Only the standalone app: nothing should listen from inside the game.
         if cfg.live && APP_MODE.load(Ordering::Relaxed) {
             let port = cfg.live_port;
-            let _ = std::thread::Builder::new().name("live-map".into()).spawn(move || live::run(port, live::Dirs { runs: runs_dir(), maps: maps_dir() }));
+            let _ = std::thread::Builder::new().name("live-map".into()).spawn(move || live::run(port, live::Dirs { runs: runs_dir(), maps: maps_dir(), home: module_dir() }));
             let _ = std::thread::Builder::new().name("stage-maps".into()).spawn(prepare_maps);
         }
         let s = shared.clone();

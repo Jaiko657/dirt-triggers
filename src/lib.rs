@@ -15,6 +15,7 @@ pub mod recorder;
 pub mod runs;
 pub mod runtime;
 pub mod setup;
+pub mod swap;
 pub mod synth;
 pub mod telemetry;
 pub mod udp;

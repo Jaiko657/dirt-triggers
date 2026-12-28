@@ -24,6 +24,7 @@ cargo build --release --lib --no-default-features   # the optional DLL
   server-sent events and the runs to race from `/stage`.
 - `src/explore.js`: the Explore view of the same page: stages, runs, playback, notes. It uses the drawing code in `live.html`.
 - `src/ghosts.rs`: the game's own ghosts from `runs/ghosts.tsv`, as runs without speed or pedals. Only `timed` ones are raced.
+- `src/swap.rs`: races one of the game's own ghosts in the game: puts it in the save before the start, back out after.
 - `src/maps.rs`, `src/nefs.rs`: stage maps made from the installed game's archives (`--maps`), one JSON file per location.
 - `src/notes.rs`: the notes, `runs/notes.tsv`.
 - `src/dualsense/`: HID device, output reports, trigger effect encodings.
@@ -49,6 +50,10 @@ cargo build --release --lib --no-default-features   # the optional DLL
 - **Game data stays on the player's PC.** Maps are made there. Do not commit maps or files from the game.
 - **Drawn maps have no exact place.** The page aligns them with the car (`align` in `live.html`). Their distances drift by tens
   of metres, so never show times or splits from them.
+- **The save is the player's.** `swap.rs` may only touch it with the game closed, must be able to undo every write (`race-undo`),
+  and never puts in a ghost faster than the player's own, because the game could send it to its leaderboards.
+  `cargo test real_save -- --ignored` runs it on a copy of a real save.
+- **The save's key stays out of the repository.** It is read from `ghost-key.txt` next to the program.
 - **Map files.** If their contents change, change `EDITION` in `src/maps.rs` so that they are made again.
 - **Recorder.** A run ends when the stage clock goes back, not when packets stop: the game sends nothing while paused.
 
