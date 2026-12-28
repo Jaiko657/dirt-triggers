@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::dualsense::report::OutputState;
 use crate::dualsense::trigger::TriggerEffect;
+use crate::gamedata::{self, Car, Feel};
 use crate::telemetry::{Telemetry, FL, FR, RL, RR};
 
 pub const TELEMETRY_TIMEOUT: f32 = 0.5;
@@ -81,6 +82,10 @@ pub struct Inputs<'a> {
 
 pub struct Engine {
     pub cfg: Config,
+    /// `cfg` adjusted for the car being driven; what the effects actually use.
+    live: Config,
+    car_key: (i32, i32, i32),
+    pub car: Option<Car>,
     prev: Option<Telemetry>,
     susp_smooth: [f32; 4],
     road: f32,
@@ -117,6 +122,48 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])]
 }
 
+/// The five small lights as a gear display: 1 to 5 lights for the gear (6 and up also light all five),
+/// the outer two for reverse, none in neutral.
+pub fn gear_leds(gear: f32) -> u8 {
+    match gear.round() as i32 {
+        1 => 0b00100,
+        2 => 0b01010,
+        3 => 0b10101,
+        4 => 0b11011,
+        5..=9 => 0b11111,
+        0 => 0,
+        _ => 0b10001,
+    }
+}
+
+/// Adjusts the settings to the kind of car: small cars a little gentler, powerful ones a little harder.
+pub fn tune(base: &Config, feel: Feel) -> Config {
+    let mut c = base.clone();
+    match feel {
+        Feel::Mid => {}
+        Feel::Light => {
+            c.shift *= 0.75;
+            c.shift_ms *= 0.85;
+            c.hd_engine *= 0.8;
+            c.throttle_max = c.throttle_max.saturating_sub(1).max(c.throttle_min);
+            c.brake_max = c.brake_max.saturating_sub(1).max(c.brake_min);
+            c.wheelspin_amplitude = c.wheelspin_amplitude.saturating_sub(1).max(1.min(c.wheelspin_amplitude));
+            c.rev_limiter_amplitude = c.rev_limiter_amplitude.saturating_sub(1).max(1.min(c.rev_limiter_amplitude));
+        }
+        Feel::Strong => {
+            c.shift = (c.shift * 1.3).min(1.0);
+            c.shift_ms *= 1.15;
+            c.hd_engine = (c.hd_engine * 1.3).min(1.0);
+            let up = |v: u8, by: u8| if v == 0 { 0 } else { (v + by).min(8) };
+            c.throttle_max = up(c.throttle_max, 1);
+            c.brake_max = up(c.brake_max, 1);
+            c.wheelspin_amplitude = up(c.wheelspin_amplitude, 2);
+            c.rev_limiter_amplitude = up(c.rev_limiter_amplitude, 1);
+        }
+    }
+    c
+}
+
 pub fn rpm_color(frac: f32, clock: f32) -> [u8; 3] {
     const GREEN: [u8; 3] = [0, 255, 0];
     const YELLOW: [u8; 3] = [255, 200, 0];
@@ -139,6 +186,9 @@ pub fn rpm_color(frac: f32, clock: f32) -> [u8; 3] {
 impl Engine {
     pub fn new(cfg: Config) -> Self {
         Engine {
+            live: cfg.clone(),
+            car_key: (0, 0, 0),
+            car: None,
             cfg,
             prev: None,
             susp_smooth: [0.0; 4],
@@ -178,16 +228,16 @@ impl Engine {
 
     /// The brake firms up with speed. Steps have hysteresis so the trigger never chatters between two levels.
     fn brake_resist(&mut self, speed: f32, p: f32) -> TriggerEffect {
-        let softer = self.cfg.brake_speed as f32 * (1.0 - (speed / 30.0).clamp(0.0, 1.0));
-        let want = (self.cfg.brake_max as f32 - softer).max(self.cfg.brake_min as f32);
+        let softer = self.live.brake_speed as f32 * (1.0 - (speed / 30.0).clamp(0.0, 1.0));
+        let want = (self.live.brake_max as f32 - softer).max(self.live.brake_min as f32);
         if self.brake_level < 0.0 || (want - self.brake_level).abs() > 0.7 {
             self.brake_level = want.round();
         }
-        TriggerEffect::slope(self.cfg.brake_start_zone, 9, scale_level(self.cfg.brake_min, p), scale_level(self.brake_level as u8, p))
+        TriggerEffect::slope(self.live.brake_start_zone, 9, scale_level(self.live.brake_min, p), scale_level(self.brake_level as u8, p))
     }
 
     fn throttle_resist(&self, p: f32) -> TriggerEffect {
-        TriggerEffect::slope(self.cfg.throttle_start_zone, 9, scale_level(self.cfg.throttle_min, p), scale_level(self.cfg.throttle_max, p))
+        TriggerEffect::slope(self.live.throttle_start_zone, 9, scale_level(self.live.throttle_min, p), scale_level(self.live.throttle_max, p))
     }
 
     fn idle_output(&mut self, inp: &Inputs, paused: bool) -> OutputState {
@@ -196,6 +246,7 @@ impl Engine {
         self.prev = keep_prev;
         self.frozen_for = if paused { PAUSE_AFTER } else { 0.0 };
         self.diag = Diagnostics { paused, ..Diagnostics::default() };
+        self.live = self.cfg.clone();
         let (l, r) = if !inp.enabled {
             (inp.game_rumble.0 as f32 / 65535.0, inp.game_rumble.1 as f32 / 65535.0)
         } else if self.cfg.menu_rumble && !paused {
@@ -211,7 +262,8 @@ impl Engine {
             motor_left: to_u8(l),
             motor_right: to_u8(r),
             lightbar: Some(self.cfg.color),
-            player_leds: None,
+            // Clear the gear lights when not driving.
+            player_leds: if self.cfg.gear_leds && inp.enabled { Some(0) } else { None },
             hd: false,
         }
     }
@@ -239,8 +291,15 @@ impl Engine {
         if self.prev.map_or(false, |p| telemetry.time < p.time - 0.5) {
             self.reset();
         }
-        let cfg = self.cfg.clone();
         let t = &telemetry;
+        let key = (t.max_rpm.round() as i32, t.idle_rpm.round() as i32, t.max_gears.round() as i32);
+        if key != self.car_key {
+            self.car_key = key;
+            self.car = gamedata::car(t.max_rpm / 10.0, t.idle_rpm / 10.0, t.max_gears);
+        }
+        let feel = if self.cfg.per_car { self.car.as_ref().map_or(Feel::Mid, |c| c.feel) } else { Feel::Mid };
+        self.live = tune(&self.cfg, feel);
+        let cfg = self.live.clone();
         let speed = t.speed.abs();
         let tp = cfg.trigger_power * inp.intensity;
 
@@ -408,7 +467,7 @@ impl Engine {
             motor_left: to_u8(self.motors.0 * scale),
             motor_right: to_u8(self.motors.1 * scale),
             lightbar: Some(lightbar),
-            player_leds: None,
+            player_leds: if cfg.gear_leds { Some(gear_leds(t.gear)) } else { None },
             hd: false,
         }
     }
@@ -458,6 +517,55 @@ mod tests {
             out = engine.update(&inputs(&p));
         }
         out
+    }
+
+    #[test]
+    fn gear_lights_follow_the_gear_and_clear_when_not_driving() {
+        let mut e = Engine::new(Config::default());
+        let mut clock = Clock(0.0);
+        let lit = |g: f32, e: &mut Engine, c: &mut Clock| run(e, c, &Telemetry { gear: g, ..cruising() }, 2).player_leds;
+        assert_eq!(lit(1.0, &mut e, &mut clock), Some(0b00100));
+        assert_eq!(lit(3.0, &mut e, &mut clock), Some(0b10101));
+        assert_eq!(lit(6.0, &mut e, &mut clock), Some(0b11111));
+        assert_eq!(lit(0.0, &mut e, &mut clock), Some(0));
+        assert_eq!(lit(-1.0, &mut e, &mut clock), Some(0b10001));
+        for g in 1..=5 {
+            assert_eq!(gear_leds(g as f32).count_ones(), g);
+        }
+        let menu = Inputs { telemetry: None, telemetry_age: f32::MAX, ..inputs(&cruising()) };
+        assert_eq!(e.update(&menu).player_leds, Some(0));
+        let mut off = Engine::new(Config { gear_leds: false, ..Config::default() });
+        assert_eq!(run(&mut off, &mut Clock(0.0), &cruising(), 2).player_leds, None);
+        assert_eq!(off.update(&menu).player_leds, None);
+    }
+
+    #[test]
+    fn the_car_sets_how_hard_the_triggers_feel() {
+        // Engine numbers of a Group B car, a small front-wheel-drive car and one not in the list.
+        let car = |max: f32, idle: f32, gears: f32| Telemetry { max_rpm: max * 10.0, idle_rpm: idle * 10.0, max_gears: gears, rpm: 4000.0, ..cruising() };
+        let quattro = car(890.118, 125.664, 5.0);
+        let mini = car(733.038, 83.776, 4.0);
+        let level = |t: &Telemetry, cfg: Config| {
+            let mut e = Engine::new(cfg);
+            let out = run(&mut e, &mut Clock(0.0), t, 3);
+            (out.right_trigger, e.car.clone())
+        };
+        let (strong, c) = level(&quattro, Config::default());
+        assert_eq!(c.as_ref().map(|c| c.feel), Some(Feel::Strong), "{c:?}");
+        let (light, c) = level(&mini, Config::default());
+        assert_eq!(c.as_ref().map(|c| c.feel), Some(Feel::Light), "{c:?}");
+        let (plain, c) = level(&cruising(), Config::default());
+        assert!(c.is_none());
+        let base = Config::default();
+        assert_eq!(plain, TriggerEffect::slope(base.throttle_start_zone, 9, base.throttle_min, base.throttle_max));
+        assert_eq!(strong, TriggerEffect::slope(base.throttle_start_zone, 9, base.throttle_min, base.throttle_max + 1));
+        assert_eq!(light, TriggerEffect::slope(base.throttle_start_zone, 9, base.throttle_min, base.throttle_max - 1));
+        // Switched off, every car feels the same.
+        let (same, _) = level(&quattro, Config { per_car: false, ..Config::default() });
+        assert_eq!(same, plain);
+        // A setting of zero stays zero: per-car feel never switches an effect on.
+        let t = tune(&Config { wheelspin_amplitude: 0, brake_max: 0, brake_min: 0, ..Config::default() }, Feel::Strong);
+        assert_eq!((t.wheelspin_amplitude, t.brake_max), (0, 0));
     }
 
     #[test]

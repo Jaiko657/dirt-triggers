@@ -69,6 +69,14 @@ pub struct Config {
 
     pub rpm_lightbar: bool,
     pub color: [u8; 3],
+    pub gear_leds: bool,
+
+    pub per_car: bool,
+    pub record: bool,
+    pub record_rate: u16,
+    pub record_keep: u16,
+    pub live: bool,
+    pub live_port: u16,
 }
 
 impl Default for Config {
@@ -127,6 +135,13 @@ impl Config {
             hd_engine: 0.12,
             rpm_lightbar: true,
             color: [0, 40, 255],
+            gear_leds: true,
+            per_car: true,
+            record: true,
+            record_rate: 40,
+            record_keep: 100,
+            live: true,
+            live_port: 8777,
         };
         match preset {
             Preset::Medium => medium,
@@ -192,6 +207,8 @@ udp_port = 20777
 udp_forward_port = 0
 hide_other_pads = true
 log = true
+; adjust trigger and vibration strength to the car being driven
+per_car = true
 
 ; Fine tuning. Remove the ';' in front of a line to override the preset.
 ; Trigger strengths: 0..8. Zones: 0..9 (0 = released, 9 = fully pressed).
@@ -242,6 +259,22 @@ log = true
 [lightbar]
 rpm_lightbar = true
 color = 0, 40, 255
+; the five small lights show the gear: 1 to 5 lights, outer two for reverse
+gear_leds = true
+
+; Stage runs are saved in the runs folder next to the program. See them with: dirt-triggers --runs
+[recorder]
+enabled = true
+; samples per second
+rate = 40
+; how many runs to keep; the oldest are deleted
+keep = 100
+
+; Live map of the stage in your browser while you drive: http://localhost:8777
+; Changes here apply the next time the game starts.
+[live]
+enabled = true
+port = 8777
 ";
 
 fn parse_bool(v: &str) -> Option<bool> {
@@ -385,6 +418,13 @@ impl Config {
             "haptics.smoothing_ms" => set!(self.smoothing_ms, f32v()),
             "lightbar.rpm_lightbar" => set!(self.rpm_lightbar, bv()),
             "lightbar.color" => set!(self.color, parse_color(v)),
+            "lightbar.gear_leds" => set!(self.gear_leds, bv()),
+            "general.per_car" => set!(self.per_car, bv()),
+            "recorder.enabled" => set!(self.record, bv()),
+            "recorder.rate" => set!(self.record_rate, u16v()),
+            "recorder.keep" => set!(self.record_keep, u16v()),
+            "live.enabled" => set!(self.live, bv()),
+            "live.port" => set!(self.live_port, u16v()),
             _ => false,
         }
     }
@@ -430,6 +470,8 @@ impl Config {
         self.impact_threshold = self.impact_threshold.max(0.01);
         self.shift_ms = self.shift_ms.clamp(0.0, 1000.0);
         self.smoothing_ms = self.smoothing_ms.clamp(0.0, 500.0);
+        self.record_rate = self.record_rate.clamp(5, 100);
+        self.record_keep = self.record_keep.max(1);
     }
 }
 

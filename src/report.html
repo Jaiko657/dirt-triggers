@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiRT Rally 2.0 runs</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f6f6f6; --surface-1: #ffffff; --line: #e3e3e3; --grid: #ececec;
+  --text-primary: #191919; --text-secondary: #666666;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --gain: #257de0; --loss: #ec4647; --even: #b5b5b5;
+  --seq-lo: #b6d5f8; --seq-hi: #0e3d7e;
+  --good: #0aac23; --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  .viz-root {
+    color-scheme: dark;
+    --page: #111111; --surface-1: #191919; --line: #2e2e2e; --grid: #262626;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --gain: #338ced; --loss: #eb6263; --even: #5a5a5a;
+    --seq-lo: #0e3d7e; --seq-hi: #b6d5f8;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--page); color: var(--text-primary); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px 14px 60px; }
+h1 { font-size: 24px; margin: 6px 0 2px; }
+h2 { font-size: 17px; margin: 0 0 10px; }
+p { margin: 0 0 8px; }
+.muted { color: var(--text-secondary); }
+.card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 14px; }
+select, button { font: inherit; color: inherit; background: var(--surface-1); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+button { cursor: pointer; }
+select { max-width: 100%; }
+.tablewrap { overflow-x: auto; margin-top: 10px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 500; font-size: 13px; }
+td.num, th.num { text-align: right; }
+tr.sel-a td:first-child { box-shadow: inset 3px 0 0 var(--series-1); padding-left: 8px; }
+tr.sel-b td:first-child { box-shadow: inset 3px 0 0 var(--series-2); padding-left: 8px; }
+.headline { font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.tile { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.tile .k { color: var(--text-secondary); font-size: 13px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .o { color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+ul.finds { list-style: none; margin: 0; padding: 0; }
+ul.finds li { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; cursor: pointer; }
+ul.finds li:hover, ul.finds li.on { border-color: var(--text-secondary); }
+ul.finds .where { font-weight: 600; }
+.badge { display: inline-block; font-size: 13px; border-radius: 6px; padding: 0 6px; margin-left: 6px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.chip { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; font-size: 13px; color: var(--text-secondary); }
+.chip i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.chip i.box { height: 10px; width: 10px; }
+.ramp { display: inline-block; width: 90px; height: 8px; border-radius: 4px; vertical-align: middle; margin: 0 6px; }
+canvas { width: 100%; display: block; touch-action: pan-y; }
+.chart h3 { font-size: 14px; font-weight: 600; margin: 14px 0 2px; }
+.legend { margin: 2px 0 4px; min-height: 20px; }
+#readout { position: sticky; bottom: 0; background: var(--surface-1); border-top: 1px solid var(--line); margin: 10px -14px -14px; padding: 8px 14px; border-radius: 0 0 12px 12px; font-variant-numeric: tabular-nums; font-size: 14px; min-height: 38px; }
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+</style>
+</head>
+<body class="viz-root">
+<main>
+  <h1>Your runs</h1>
+  <p class="muted" id="count"></p>
+
+  <div class="card" id="empty" hidden>
+    <h2>No runs saved yet</h2>
+    <p>Drive a stage with dirt-triggers running. A run is saved when you finish, restart or leave the stage, as long as it lasted at least 10 seconds. Then run <code>dirt-triggers --runs</code> again.</p>
+  </div>
+
+  <div id="app" hidden>
+    <div class="card">
+      <div class="toolbar">
+        <label for="stage"><strong>Stage</strong></label>
+        <select id="stage"></select>
+      </div>
+      <div class="tablewrap">
+        <table id="runs">
+          <thead><tr><th>When</th><th>Car</th><th class="num">Time</th><th class="num">To your best</th><th>Result</th><th>Look at</th><th>Compare with</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="headline" id="headline"></div>
+      <p class="muted" id="subline"></p>
+      <div class="tiles" id="tiles"></div>
+    </div>
+
+    <div class="card" id="findcard">
+      <div class="cols">
+        <div><h2>Where you lost time</h2><ul class="finds" id="losses"></ul></div>
+        <div><h2>Where you gained time</h2><ul class="finds" id="gains"></ul></div>
+        <div><h2>Worth working on</h2><ul class="finds" id="tips"></ul></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <h2 style="margin:0">The stage</h2>
+        <button id="whole" hidden>Show the whole stage</button>
+        <span class="muted" id="zoomnote"></span>
+      </div>
+      <div class="legend" id="maplegend"></div>
+      <canvas id="map" height="380" aria-label="Map of the stage"></canvas>
+
+      <div class="chart"><h3>Speed (km/h)</h3><div class="legend" id="speedlegend"></div><canvas id="speed" height="210"></canvas></div>
+      <div class="chart" id="gapchart"><h3>Gap to the other run (seconds)</h3><div class="legend muted" style="font-size:13px">Above the line you are behind, below it you are ahead. Where the line climbs, you are losing time.</div><canvas id="gap" height="170"></canvas></div>
+      <div class="chart"><h3>Pedals in this run (%)</h3><div class="legend" id="pedallegend"></div><canvas id="pedals" height="150"></canvas></div>
+      <div id="readout" class="muted">Move over a chart or the map to read the values at that point.</div>
+    </div>
+  </div>
+</main>
+
+<script>
+const RUNS = "__RUNS__";
+
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+const clock = s => { const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(2); };
+const signed = (s, d = 2) => (s > 0 ? '+' : s < 0 ? '−' : '') + Math.abs(s).toFixed(d);
+const pct = x => Math.round(x * 100) + '%';
+const km = m => (m / 1000).toFixed(2);
+const when = id => {
+  const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/.exec(id);
+  if (!m) return id;
+  const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2] - 1];
+  return `${+m[3]} ${mon} ${m[1]}, ${m[4]}:${m[5]}`;
+};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// Every run's clock starts at its first row.
+for (const r of RUNS) { const t0 = r.t[0]; r.t = r.t.map(v => v - t0); r.time = r.t[r.t.length - 1]; r.key = r.track + '|' + Math.round(r.len); }
+
+const state = { stage: null, a: null, b: null, win: null, cursor: null, pick: null };
+
+function stats(r, n) {
+  n = Math.min(n || r.t.length, r.t.length);
+  const s = { full: 0, brake: 0, coast: 0, spin: 0, lock: 0, top: 0, stops: 0, stopTime: 0, time: r.t[n - 1], dist: (n - 1) * r.step };
+  let slow = false;
+  for (let i = 0; i < n - 1; i++) {
+    const dt = r.t[i + 1] - r.t[i];
+    if (r.th[i] >= 95) s.full += dt;
+    if (r.br[i] >= 10) s.brake += dt;
+    if (r.th[i] < 10 && r.br[i] < 10) s.coast += dt;
+    if (r.sp[i]) s.spin += dt;
+    if (r.lk[i]) s.lock += dt;
+    s.top = Math.max(s.top, r.v[i]);
+    // The start line does not count as a stop.
+    const isSlow = i * r.step > 150 && r.lo[i + 1] < 15;
+    if (isSlow) { s.stopTime += dt; if (!slow) s.stops++; }
+    slow = isSlow;
+  }
+  for (const k of ['full', 'brake', 'coast', 'spin', 'lock']) s[k] /= Math.max(s.time, 1e-6);
+  s.avg = s.dist / Math.max(s.time, 1e-6) * 3.6;
+  return s;
+}
+
+// Stretches of stage where one run is steadily faster than the other, biggest first.
+function findings(a, b) {
+  const n = Math.min(a.t.length, b.t.length);
+  const seg = Math.max(4, Math.round(100 / a.step));
+  const parts = [];
+  for (let s = 0; s + 1 < n; s += seg) {
+    const e = Math.min(s + seg, n - 1);
+    parts.push({ s, e, d: (a.t[e] - a.t[s]) - (b.t[e] - b.t[s]) });
+  }
+  const ranges = [];
+  for (const p of parts) {
+    const sign = p.d > 0.05 ? 1 : p.d < -0.05 ? -1 : 0;
+    const last = ranges[ranges.length - 1];
+    if (last && last.sign === sign && sign !== 0 && last.e === p.s) { last.e = p.e; last.d += p.d; }
+    else ranges.push({ s: p.s, e: p.e, d: p.d, sign });
+  }
+  const describe = r => {
+    const from = Math.max(0, r.s - Math.round(60 / a.step));
+    const slice = (run, key) => run[key].slice(r.s, r.e + 1);
+    const minA = Math.min(...slice(a, "lo")), minB = Math.min(...slice(b, "lo"));
+    const maxA = Math.max(...slice(a, 'v')), maxB = Math.max(...slice(b, 'v'));
+    const full = run => slice(run, 'th').filter(x => x >= 95).length / (r.e - r.s + 1);
+    const onset = run => { for (let i = from; i <= r.e; i++) if (run.br[i] >= 20) return i; return -1; };
+    const why = [];
+    if (minA < 15 && minB >= 25) why.push([9, `you almost stopped (down to ${Math.round(minA)} km/h): a crash, a spin or a wrong line`]);
+    if (minB < 15 && minA >= 25) why.push([9, `the other run almost stopped here (down to ${Math.round(minB)} km/h)`]);
+    const oa = onset(a), ob = onset(b);
+    if (oa >= 0 && ob >= 0 && Math.abs(oa - ob) * a.step >= 15) why.push([4, `you braked ${Math.abs(oa - ob) * a.step} m ${oa < ob ? 'earlier' : 'later'}`]);
+    if (Math.abs(minA - minB) >= 5 && minA >= 15 && minB >= 15) why.push([Math.abs(minA - minB) / 3, `slowest point ${Math.round(minA)} km/h against ${Math.round(minB)}`]);
+    const fa = full(a), fb = full(b);
+    if (Math.abs(fa - fb) >= 0.1) why.push([Math.abs(fa - fb) * 20, `full throttle for ${pct(fa)} of it against ${pct(fb)}`]);
+    if (Math.abs(maxA - maxB) >= 6) why.push([Math.abs(maxA - maxB) / 4, `top speed ${Math.round(maxA)} km/h against ${Math.round(maxB)}`]);
+    why.sort((x, y) => y[0] - x[0]);
+    return why.slice(0, 2).map(w => w[1]);
+  };
+  const out = ranges.filter(r => Math.abs(r.d) >= 0.25).map(r => ({ ...r, why: describe(r) }));
+  return {
+    losses: out.filter(r => r.d > 0).sort((x, y) => y.d - x.d).slice(0, 4),
+    gains: out.filter(r => r.d < 0).sort((x, y) => x.d - y.d).slice(0, 4),
+    n,
+  };
+}
+
+function tips(a, sa) {
+  const t = [];
+  if (sa.stops > 0) t.push(`You came almost to a stop ${sa.stops} time${sa.stops > 1 ? 's' : ''}, about ${sa.stopTime.toFixed(1)} s in total. Staying on the road is worth more than any other fix.`);
+  if (sa.coast >= 0.12) t.push(`You were on neither pedal for ${pct(sa.coast)} of the run. Try holding the throttle a little longer and braking later, so there is less rolling in between.`);
+  if (sa.lock >= 0.04) t.push(`The front wheels were locked for ${pct(sa.lock)} of the run. Locked wheels do not steer: ease off the brake a little when L2 starts to pulse.`);
+  if (sa.spin >= 0.2) t.push(`The wheels were spinning for ${pct(sa.spin)} of the run. Some is normal on gravel; out of slow corners, feed the throttle in a little more gently.`);
+  if (!a.fin) t.push(`This run stopped at ${km(a.dist)} km of ${km(a.len)} km, so its time is not a stage time.`);
+  return t;
+}
+
+function pickRuns() {
+  const runs = RUNS.filter(r => r.key === state.stage);
+  if (!state.a || state.a.key !== state.stage) state.a = runs[runs.length - 1];
+  if (state.b && (state.b.key !== state.stage || state.b === state.a)) state.b = null;
+  if (state.b === null && !state.bChosen) {
+    const others = runs.filter(r => r !== state.a && r.fin).sort((x, y) => x.time - y.time);
+    state.b = others.find(r => r.car === state.a.car) || others[0] || null;
+  }
+  return runs;
+}
+
+function render() {
+  const runs = pickRuns();
+  const a = state.a, b = state.b;
+  const best = runs.filter(r => r.fin).sort((x, y) => x.time - y.time)[0];
+
+  $('runs').querySelector('tbody').innerHTML = runs.slice().reverse().map(r => {
+    const i = RUNS.indexOf(r);
+    const gap = r.fin && best ? (r === best ? 'best' : signed(r.time - best.time) + ' s') : '';
+    const result = r.fin ? 'Finished' : `Stopped at ${Math.round(r.dist / Math.max(r.len, 1) * 100)}%`;
+    return `<tr class="${r === a ? 'sel-a' : r === b ? 'sel-b' : ''}"><td>${esc(when(r.id))}</td><td>${esc(r.car)}</td><td class="num">${clock(r.time)}</td><td class="num">${gap}</td><td>${result}</td>` +
+      `<td><input type="radio" name="a" value="${i}" ${r === a ? 'checked' : ''} aria-label="Look at this run"></td>` +
+      `<td><input type="radio" name="b" value="${i}" ${r === b ? 'checked' : ''} ${r === a ? 'disabled' : ''} aria-label="Compare with this run"></td></tr>`;
+  }).join('');
+
+  const f = b ? findings(a, b) : null;
+  const n = f ? f.n : a.t.length;
+  state.n = n;
+  const sa = stats(a), sb = b ? stats(b) : null;
+
+  let head = `${clock(a.time)} ${a.fin ? '' : '(not finished) '}in the ${a.car}`;
+  let sub = `${a.track}, ${km(a.len)} km, ${when(a.id)}.`;
+  if (b) {
+    const gapAtEnd = a.t[n - 1] - b.t[n - 1];
+    const same = a.fin && b.fin;
+    head = `${clock(a.time)}${a.fin ? '' : ' (not finished)'}: ${Math.abs(gapAtEnd).toFixed(2)} s ${gapAtEnd > 0 ? 'slower' : 'faster'} than the other run${same ? '' : ` over the first ${km((n - 1) * a.step)} km`}`;
+    sub += ` Compared with ${clock(b.time)}${b.fin ? '' : ' (not finished)'} in the ${b.car}, ${when(b.id)}.`;
+  } else sub += ' Drive this stage again and the two runs are compared here.';
+  $("headline").textContent = head;
+  $("subline").textContent = sub;
+
+  const tile = (k, va, vb) => `<div class="tile"><div class="k">${k}</div><div class="v">${va}</div>${vb != null ? `<div class="o">other run ${vb}</div>` : ''}</div>`;
+  $('tiles').innerHTML = [
+    tile('Average speed', Math.round(sa.avg) + ' km/h', sb && Math.round(sb.avg) + ' km/h'),
+    tile('Top speed', Math.round(sa.top) + ' km/h', sb && Math.round(sb.top) + ' km/h'),
+    tile('Full throttle', pct(sa.full), sb && pct(sb.full)),
+    tile('Braking', pct(sa.brake), sb && pct(sb.brake)),
+    tile('On neither pedal', pct(sa.coast), sb && pct(sb.coast)),
+    tile('Wheels spinning', pct(sa.spin), sb && pct(sb.spin)),
+    tile('Front wheels locked', pct(sa.lock), sb && pct(sb.lock)),
+    tile('Stops and near-stops', sa.stops, sb && sb.stops),
+  ].join('');
+
+  const item = (r, i, kind) => `<li data-kind="${kind}" data-i="${i}"><span class="where">${km(r.s * a.step)} to ${km(r.e * a.step)} km</span><span class="badge">${signed(r.d)} s</span>` +
+    (r.why.length ? `<div class="muted">${esc(r.why.join('; '))}.</div>` : '') + `</li>`;
+  state.finds = f;
+  $('losses').innerHTML = f ? (f.losses.map((r, i) => item(r, i, 'losses')).join('') || '<li class="muted" style="cursor:default">Nowhere stood out.</li>') : '<li class="muted" style="cursor:default">Needs a second run on this stage.</li>';
+  $('gains').innerHTML = f ? (f.gains.map((r, i) => item(r, i, 'gains')).join('') || '<li class="muted" style="cursor:default">Nowhere stood out.</li>') : '<li class="muted" style="cursor:default">Needs a second run on this stage.</li>';
+  const tp = tips(a, sa);
+  $('tips').innerHTML = tp.map(t => `<li style="cursor:default">${esc(t)}</li>`).join('') || '<li class="muted" style="cursor:default">Nothing stands out in the pedals. The time is in the places listed.</li>';
+
+  $('gapchart').hidden = !b;
+  $('speedlegend').innerHTML = `<span class="chip"><i style="background:var(--series-1)"></i>This run</span>` + (b ? `<span class="chip"><i style="background:var(--series-2)"></i>Other run</span>` : '');
+  $('pedallegend').innerHTML = `<span class="chip"><i style="background:var(--series-3)"></i>Throttle</span><span class="chip"><i style="background:var(--series-4)"></i>Brake</span>`;
+  $('maplegend').innerHTML = b
+    ? `<span class="chip">Gaining<span class="ramp" style="background:linear-gradient(90deg,var(--gain),var(--even),var(--loss))"></span>Losing time against the other run</span>`
+    : `<span class="chip">Slow<span class="ramp" style="background:linear-gradient(90deg,var(--seq-lo),var(--seq-hi))"></span>Fast</span>`;
+  draw();
+}
+
+// ---- drawing ----
+function fit(canvas) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = +canvas.getAttribute('height');
+  if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); canvas.style.height = h + 'px'; }
+  const c = canvas.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, h);
+  return [c, w, h];
+}
+const win = () => state.win || [0, state.n - 1];
+const PAD = { l: 44, r: 30, t: 8, b: 22 };
+const lerpColor = (c1, c2, k) => { const p = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); const a = p(c1), b = p(c2); return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(',') + ')'; };
+
+function niceStep(span, target) { const raw = span / target, p = Math.pow(10, Math.floor(Math.log10(raw))); const m = raw / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; }
+
+function chart(canvas, series, opt) {
+  const [c, w, h] = fit(canvas), [i0, i1] = win(), step = state.a.step;
+  let lo = opt.min, hi = opt.max;
+  if (lo == null) { lo = Infinity; hi = -Infinity; for (const s of series) for (let i = i0; i <= i1 && i < s.data.length; i++) { lo = Math.min(lo, s.data[i]); hi = Math.max(hi, s.data[i]); } if (opt.zero) { lo = Math.min(lo, -0.2); hi = Math.max(hi, 0.2); } const m = (hi - lo) * 0.08 || 1; lo -= m; hi += m; }
+  const X = i => PAD.l + (i - i0) / Math.max(1, i1 - i0) * (w - PAD.l - PAD.r);
+  const Y = v => PAD.t + (1 - (v - lo) / (hi - lo)) * (h - PAD.t - PAD.b);
+  c.font = '12px system-ui, sans-serif'; c.fillStyle = css('--text-secondary'); c.strokeStyle = css('--grid'); c.lineWidth = 1;
+  const ys = niceStep(hi - lo, 4);
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let v = Math.ceil(lo / ys) * ys; v <= hi; v += ys) { c.beginPath(); c.moveTo(PAD.l, Y(v)); c.lineTo(w - PAD.r, Y(v)); c.stroke(); c.fillText(+v.toFixed(2), PAD.l - 6, Y(v)); }
+  const xs = niceStep((i1 - i0) * step, Math.max(3, Math.floor(w / 110)));
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (let m = Math.ceil(i0 * step / xs) * xs; m <= i1 * step; m += xs) c.fillText(km(m) + ' km', X(m / step), h - PAD.b + 5);
+  if (opt.zero) {
+    const d = series[0].data;
+    for (const [sign, color] of [[1, css('--loss')], [-1, css('--gain')]]) {
+      c.beginPath(); c.moveTo(X(i0), Y(0));
+      for (let i = i0; i <= i1; i++) c.lineTo(X(i), Y(sign > 0 ? Math.max(0, d[i]) : Math.min(0, d[i])));
+      c.lineTo(X(i1), Y(0)); c.closePath(); c.globalAlpha = 0.18; c.fillStyle = color; c.fill(); c.globalAlpha = 1;
+    }
+    c.strokeStyle = css('--text-secondary'); c.beginPath(); c.moveTo(PAD.l, Y(0)); c.lineTo(w - PAD.r, Y(0)); c.stroke();
+  }
+  for (const s of series) {
+    c.strokeStyle = s.color; c.lineWidth = 2; c.lineJoin = 'round'; c.beginPath();
+    for (let i = i0; i <= i1 && i < s.data.length; i++) i === i0 ? c.moveTo(X(i), Y(s.data[i])) : c.lineTo(X(i), Y(s.data[i]));
+    c.stroke();
+  }
+  if (state.cursor != null && state.cursor >= i0 && state.cursor <= i1) {
+    const x = X(state.cursor);
+    c.strokeStyle = css('--text-secondary'); c.lineWidth = 1; c.beginPath(); c.moveTo(x, PAD.t); c.lineTo(x, h - PAD.b); c.stroke();
+    for (const s of series) if (state.cursor < s.data.length) { c.fillStyle = s.color; c.strokeStyle = css('--surface-1'); c.lineWidth = 2; c.beginPath(); c.arc(x, Y(s.data[state.cursor]), 4.5, 0, 7); c.fill(); c.stroke(); }
+  }
+  canvas._x = px => Math.round(i0 + (px - PAD.l) / Math.max(1, w - PAD.l - PAD.r) * (i1 - i0));
+}
+
+function drawMap() {
+  const a = state.a, b = state.b, n = state.n, [c, w, h] = fit($('map'));
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < a.x.length; i++) { x0 = Math.min(x0, a.x[i]); x1 = Math.max(x1, a.x[i]); z0 = Math.min(z0, a.z[i]); z1 = Math.max(z1, a.z[i]); }
+  const m = 26, k = Math.min((w - 2 * m) / Math.max(1, x1 - x0), (h - 2 * m) / Math.max(1, z1 - z0));
+  const ox = (w - (x1 - x0) * k) / 2, oz = (h - (z1 - z0) * k) / 2;
+  // Right is -x in the game.
+  const P = i => [ox + (x1 - a.x[i]) * k, h - oz - (a.z[i] - z0) * k];
+  const span = Math.max(2, Math.round(40 / a.step));
+  let vmin = Infinity, vmax = -Infinity;
+  for (const v of a.v) { vmin = Math.min(vmin, v); vmax = Math.max(vmax, v); }
+  const color = i => {
+    if (b && i < n) {
+      const s = Math.max(0, i - span), e = Math.min(n - 1, i + span);
+      const rate = ((a.t[e] - a.t[s]) - (b.t[e] - b.t[s])) / ((e - s) * a.step) * 100; // seconds per 100 m
+      const u = Math.max(-1, Math.min(1, rate / 0.6));
+      return u >= 0 ? lerpColor(css('--even'), css('--loss'), u) : lerpColor(css('--even'), css('--gain'), -u);
+    }
+    if (b) return css('--even');
+    return lerpColor(css('--seq-lo'), css('--seq-hi'), (a.v[i] - vmin) / Math.max(1, vmax - vmin));
+  };
+  const [w0, w1] = win(), zoomed = !!state.win;
+  c.lineCap = 'round';
+  for (let i = 0; i + 1 < a.x.length; i++) {
+    const inside = i >= w0 && i < w1, p = P(i), q = P(i + 1);
+    c.globalAlpha = zoomed && !inside ? 0.3 : 1; c.lineWidth = zoomed && inside ? 6 : 3.5; c.strokeStyle = color(i);
+    c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(q[0], q[1]); c.stroke();
+  }
+  c.globalAlpha = 1; c.font = '12px system-ui, sans-serif'; c.fillStyle = css('--text-primary'); c.textBaseline = 'middle';
+  const label = (i, text, dy) => { const p = P(i); c.fillStyle = css('--surface-1'); c.strokeStyle = css('--text-primary'); c.lineWidth = 1.5; c.beginPath(); c.arc(p[0], p[1], 5, 0, 7); c.fill(); c.stroke(); c.fillStyle = css('--text-primary'); c.fillText(text, p[0] + 9, p[1] + dy); };
+  label(0, "Start", -10); label(a.x.length - 1, a.fin ? "Finish" : "Stopped here", 11);
+  if (state.cursor != null && state.cursor < a.x.length) { const p = P(state.cursor); c.fillStyle = css('--text-primary'); c.strokeStyle = css('--surface-1'); c.lineWidth = 2; c.beginPath(); c.arc(p[0], p[1], 6, 0, 7); c.fill(); c.stroke(); }
+  $('map')._near = (px, py) => { let best = 0, bd = Infinity; for (let i = 0; i < a.x.length; i++) { const p = P(i), d = (p[0] - px) ** 2 + (p[1] - py) ** 2; if (d < bd) { bd = d; best = i; } } return bd < 40 * 40 ? best : null; };
+}
+
+function draw() {
+  const a = state.a, b = state.b, n = state.n;
+  drawMap();
+  chart($("speed"), [{ data: a.lo, color: css("--series-1") }].concat(b ? [{ data: b.lo, color: css("--series-2") }] : []), {});
+  if (b) chart($('gap'), [{ data: Array.from({ length: n }, (_, i) => a.t[i] - b.t[i]), color: css('--text-primary') }], { zero: true });
+  chart($('pedals'), [{ data: a.th, color: css('--series-3') }, { data: a.br, color: css('--series-4') }], { min: 0, max: 105 });
+  $('whole').hidden = !state.win;
+  $('zoomnote').textContent = state.win ? `Showing ${km(state.win[0] * a.step)} to ${km(state.win[1] * a.step)} km` : '';
+  const i = state.cursor;
+  if (i == null) { $('readout').textContent = 'Move over a chart or the map to read the values at that point.'; return; }
+  let s = `<strong>${km(i * a.step)} km</strong> · this run ${a.v[i]} km/h, gear ${a.g[i] < 0 ? 'R' : a.g[i] || 'N'}, throttle ${a.th[i]}%, brake ${a.br[i]}%`;
+  if (b && i < n) s += ` · other run ${b.v[i]} km/h · gap ${signed(a.t[i] - b.t[i])} s`;
+  $('readout').innerHTML = s;
+}
+
+function setCursor(i) { const c = i == null ? null : Math.max(0, Math.min(state.a.t.length - 1, i)); if (c !== state.cursor) { state.cursor = c; draw(); } }
+
+for (const id of ['speed', 'gap', 'pedals']) {
+  const el = $(id);
+  el.addEventListener('pointermove', e => { const r = el.getBoundingClientRect(); if (el._x) setCursor(el._x(e.clientX - r.left)); });
+  el.addEventListener('pointerleave', () => setCursor(null));
+}
+$('map').addEventListener('pointermove', e => { const el = $('map'), r = el.getBoundingClientRect(); if (el._near) setCursor(el._near(e.clientX - r.left, e.clientY - r.top)); });
+$('map').addEventListener('pointerleave', () => setCursor(null));
+
+document.addEventListener('click', e => {
+  const li = e.target.closest('ul.finds li[data-kind]');
+  if (li) {
+    const r = state.finds[li.dataset.kind][+li.dataset.i], pad = Math.round(80 / state.a.step);
+    state.win = [Math.max(0, r.s - pad), Math.min(state.n - 1, r.e + pad)];
+    document.querySelectorAll('ul.finds li').forEach(x => x.classList.toggle('on', x === li));
+    draw();
+    $('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+});
+$('whole').addEventListener('click', () => { state.win = null; document.querySelectorAll('ul.finds li').forEach(x => x.classList.remove('on')); draw(); });
+$('runs').addEventListener('change', e => {
+  const r = RUNS[+e.target.value];
+  if (e.target.name === 'a') { state.a = r; if (state.b === r) state.b = null; state.bChosen = false; }
+  else { state.b = r; state.bChosen = true; }
+  state.win = null; state.cursor = null; render();
+});
+$('stage').addEventListener('change', e => { state.stage = e.target.value; state.a = null; state.b = null; state.bChosen = false; state.win = null; state.cursor = null; render(); });
+window.addEventListener('resize', () => { if (state.a) draw(); });
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (state.a) draw(); });
+
+if (!RUNS.length) { $('empty').hidden = false; $('count').textContent = ''; }
+else {
+  const stages = new Map();
+  for (const r of RUNS) { if (!stages.has(r.key)) stages.set(r.key, []); stages.get(r.key).push(r); }
+  const order = [...stages.entries()].sort((x, y) => (y[1][y[1].length - 1].id > x[1][x[1].length - 1].id ? 1 : -1));
+  $('stage').innerHTML = order.map(([k, rs]) => { const best = rs.filter(r => r.fin).sort((x, y) => x.time - y.time)[0]; return `<option value="${esc(k)}">${esc(rs[0].track)} (${rs.length} run${rs.length > 1 ? 's' : ''}${best ? ', best ' + clock(best.time) : ''})</option>`; }).join('');
+  state.stage = order[0][0];
+  $('count').textContent = `${RUNS.length} run${RUNS.length > 1 ? 's' : ''} on ${stages.size} stage${stages.size > 1 ? 's' : ''}. Recorded by dirt-triggers.`;
+  $('app').hidden = false;
+  render();
+}
+</script>
+</body>
+</html>

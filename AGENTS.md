@@ -17,6 +17,15 @@ cargo build --release --lib --no-default-features   # the optional DLL
 - `src/runtime.rs`: telemetry thread and controller thread, shared by the app and the DLL.
 - `src/effects.rs`: telemetry in, trigger and haptic state out. All feel tuning is here and in `src/config.rs`.
 - `src/telemetry.rs`, `src/udp.rs`: the game's 264-byte packet.
+- `src/gamedata.rs`, `src/data/`: car and stage names from numbers in the packet; the car class sets the feel (`effects::tune`).
+- `src/recorder.rs`: saves each stage run as raw packets in `runs/` next to the program.
+- `src/runs.rs`, `src/report.html`: `--runs`. Rust resamples each run by distance; the page (plain JS, no libraries) compares them.
+- `src/live.rs`, `src/live.html`: the live map on localhost:8777. The telemetry thread feeds it; pages get the car over
+  server-sent events and the runs to race from `/stage`.
+- `src/explore.js`: the Explore view of the same page: stages, runs, playback, notes. It uses the drawing code in `live.html`.
+- `src/ghosts.rs`: the game's own ghosts from `runs/ghosts.tsv`, as runs without speed or pedals. Only `timed` ones are raced.
+- `src/maps.rs`, `src/nefs.rs`: stage maps made from the installed game's archives (`--maps`), one JSON file per location.
+- `src/notes.rs`: the notes, `runs/notes.tsv`.
 - `src/dualsense/`: HID device, output reports, trigger effect encodings.
 - `src/haptics_audio.rs`, `src/synth.rs`: USB fine haptics, played as audio on the controller's channels 3 and 4.
 - `src/setup.rs`: switches on telemetry in the game's `hardware_settings_config.xml`.
@@ -34,6 +43,14 @@ cargo build --release --lib --no-default-features   # the optional DLL
 - **Feel changes need the recordings.** Run `cargo test` and the `replay` example before and after, and say in the commit
   what changed in the numbers. Nobody can review a feel change from code alone.
 - **One instance.** The named mutex `dirt-triggers-running` decides who owns the controller and UDP port 20777.
+- **Runs page.** Test it with made-up runs: `cargo run --example fake_runs -- <folder>`, then `dirt-triggers --runs <folder>`
+  and open it in a browser. Look at it; the tests only cover the data.
+- **Maps are mirrored if drawn as sent.** In the game's coordinates right is -x when z points up. Draw -x.
+- **Game data stays on the player's PC.** Maps are made there. Do not commit maps or files from the game.
+- **Drawn maps have no exact place.** The page aligns them with the car (`align` in `live.html`). Their distances drift by tens
+  of metres, so never show times or splits from them.
+- **Map files.** If their contents change, change `EDITION` in `src/maps.rs` so that they are made again.
+- **Recorder.** A run ends when the stage clock goes back, not when packets stop: the game sends nothing while paused.
 
 ## Conventions
 
