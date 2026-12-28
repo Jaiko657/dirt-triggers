@@ -20,6 +20,64 @@ pub fn game_config() -> Option<PathBuf> {
     Some(PathBuf::from(docs).join(r"My Games\DiRT Rally 2.0\hardwaresettings\hardware_settings_config.xml"))
 }
 
+pub const GAME: &str = "dirtrally2.exe";
+
+/// Running programs: process id and file name in lower case.
+pub fn processes() -> Vec<(u32, String)> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    let mut found = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return found;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snap, &mut e) != 0;
+        while more {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            found.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_ascii_lowercase()));
+            more = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    found
+}
+
+fn program_path(process: u32) -> Option<PathBuf> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    let (mut name, mut len) = ([0u16; 1024], 1024u32);
+    let ok = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if h.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(h, 0, name.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        ok
+    };
+    (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&name[..len as usize])))
+}
+
+/// Folders of Steam's `libraryfolders.vdf`, which has lines like `"path"  "D:\\\\Games"`.
+fn libraries(vdf: &str) -> Vec<PathBuf> {
+    vdf.lines().filter_map(|l| l.trim().strip_prefix("\"path\"")?.trim().strip_prefix('"')?.strip_suffix('"')).map(|p| PathBuf::from(p.replace("\\\\", "\\"))).collect()
+}
+
+/// Where the game is installed: from the running game, or else from Steam in its usual place.
+pub fn game_dir() -> Option<PathBuf> {
+    let has_stages = |d: &PathBuf| d.join("locations").is_dir();
+    let running = processes().into_iter().find(|(_, p)| p == GAME).and_then(|(id, _)| Some(program_path(id)?.parent()?.to_path_buf()));
+    running.filter(has_stages).or_else(|| {
+        let steam = PathBuf::from(std::env::var_os("ProgramFiles(x86)")?).join("Steam");
+        let mut all = libraries(&std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default());
+        all.push(steam);
+        all.into_iter().map(|l| l.join(r"steamapps\common\DiRT Rally 2.0")).find(has_stages)
+    })
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Patch {
     AlreadyOn,
@@ -79,6 +137,12 @@ mod tests {
     use super::*;
 
     const STOCK: &str = "<hardware>\r\n\t<motion_platform>\r\n\t\t<dbox enabled=\"true\" />\r\n\t\t<udp enabled=\"false\" extradata=\"0\" ip=\"127.0.0.1\" port=\"20777\" delay=\"1\" />\r\n\t\t<custom_udp enabled=\"false\" />\r\n\t</motion_platform>\r\n</hardware>";
+
+    #[test]
+    fn steam_libraries_are_found() {
+        let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t\t\"label\"\t\t\"\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Games\"\n\t}\n}";
+        assert_eq!(libraries(vdf), [PathBuf::from(r"C:\Program Files (x86)\Steam"), PathBuf::from(r"D:\Games")]);
+    }
 
     #[test]
     fn switches_on_and_touches_nothing_else() {

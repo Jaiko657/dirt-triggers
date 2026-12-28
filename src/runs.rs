@@ -6,12 +6,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::gamedata;
-use crate::recorder::{self, field, PACKET};
+use crate::recorder::{self, field, FINISH_SLACK, F_TRACK_LENGTH, F_Z, PACKET};
 
 const TEMPLATE: &str = include_str!("report.html");
 
 const F_X: usize = 4;
-const F_Z: usize = 6;
 const F_SPEED: usize = 7;
 const F_WHEELS: usize = 25;
 const F_THROTTLE: usize = 29;
@@ -19,13 +18,9 @@ const F_STEER: usize = 30;
 const F_BRAKE: usize = 31;
 const F_GEAR: usize = 33;
 const F_SECTOR: usize = 48;
-const F_TRACK_LENGTH: usize = 61;
 const F_MAX_RPM: usize = 63;
 const F_IDLE_RPM: usize = 64;
 const F_MAX_GEARS: usize = 65;
-
-/// The finish line is not exactly at the stage length the game reports.
-const FINISH_SLACK: f32 = 30.0;
 
 #[derive(Debug, Default)]
 pub struct Run {
@@ -70,10 +65,10 @@ pub fn load(path: &Path) -> Option<Run> {
     let time = |p: &[u8]| if stage_clock { field(p, recorder::F_LAP_TIME) } else { field(p, recorder::F_RUN_TIME) - t0 };
 
     let mut run = Run {
-        id: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        id: recorder::id(path),
         car: car.as_ref().map_or_else(|| "Unknown car".to_string(), |c| c.name.clone()),
         class: car.map(|c| c.class).unwrap_or_default(),
-        track: gamedata::track(length, field(first, F_Z)).unwrap_or_else(|| format!("Unknown stage ({:.1} km)", length / 1000.0)),
+        track: gamedata::stage_name(length, field(first, F_Z)),
         length,
         step: if length > 15000.0 { 10.0 } else { 5.0 },
         ..Run::default()

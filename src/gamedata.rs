@@ -70,6 +70,22 @@ pub fn track(length: f32, start_z: f32) -> Option<String> {
         .map(|(_, name)| name.to_string())
 }
 
+/// The stage's name, or its length if we have none.
+pub fn stage_name(length: f32, start_z: f32) -> String {
+    track(length, start_z).unwrap_or_else(|| format!("Unknown stage ({:.1} km)", length / 1000.0))
+}
+
+/// Every stage we have a name for: length, where the car starts, name.
+pub fn stages() -> Vec<(f32, f32, String)> {
+    TRACKS
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.to_string()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +94,7 @@ mod tests {
     fn tables_parse_completely() {
         assert_eq!(CARS.lines().filter(|l| l.split('\t').count() == 5).count(), CARS.lines().count());
         assert_eq!(TRACKS.lines().filter(|l| l.split('\t').count() == 3).count(), TRACKS.lines().count());
+        assert_eq!(stages().len(), TRACKS.lines().count());
         assert!(CARS.lines().count() > 70 && TRACKS.lines().count() > 150);
     }
 

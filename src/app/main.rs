@@ -5,18 +5,15 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Console::{FreeConsole, SetConsoleCtrlHandler};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 
 use xinput9_1_0::dualsense::device;
 use xinput9_1_0::telemetry::Telemetry;
-use xinput9_1_0::{haptics_audio, log, runs, runtime, setup};
+use xinput9_1_0::setup::{processes, GAME};
+use xinput9_1_0::{haptics_audio, log, maps, runs, runtime, setup};
 
-const GAME: &str = "dirtrally2.exe";
 const DLL: &str = "xinput9_1_0.dll";
 const RECORDING: &[u8] = include_bytes!("../../fixtures/fwd.bin");
 
@@ -27,33 +24,14 @@ dirt-triggers - PS5 trigger and haptic effects for DiRT Rally 2.0
   dirt-triggers --demo           feel every effect without the game
   dirt-triggers --check          show what is connected and working
   dirt-triggers --runs           open a page of your saved stage runs, compared and explained
+  dirt-triggers --maps           make the live map's stage maps again from the game's files
   dirt-triggers                  run until Ctrl+C
   dirt-triggers <game command>   start the game and stop with it (used by Steam)
 
 Settings: dr2_dualsense.ini next to this program. Tap the controller's mute button to change strength.";
 
-fn processes() -> Vec<String> {
-    let mut found = Vec::new();
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return found;
-        }
-        let mut e: PROCESSENTRY32W = std::mem::zeroed();
-        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snap, &mut e) != 0;
-        while more {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            found.push(String::from_utf16_lossy(&e.szExeFile[..len]).to_ascii_lowercase());
-            more = Process32NextW(snap, &mut e) != 0;
-        }
-        CloseHandle(snap);
-    }
-    found
-}
-
 fn game_running() -> bool {
-    processes().iter().any(|p| p == GAME)
+    processes().iter().any(|(_, p)| p == GAME)
 }
 
 fn first_instance() -> bool {
@@ -168,7 +146,7 @@ fn check() {
         None => println!("  game settings not found: install the game and start it once"),
         Some(x) => println!("  {}", if setup::patch(&x, 20777) == setup::Patch::AlreadyOn { "on" } else { "off: run --setup" }),
     }
-    let clash: Vec<String> = processes().into_iter().filter(|p| ["ds4windows.exe", "dsx.exe", "dualsensex.exe", "dr2ds.exe"].contains(&p.as_str())).collect();
+    let clash: Vec<String> = processes().into_iter().map(|(_, p)| p).filter(|p| ["ds4windows.exe", "dsx.exe", "dualsensex.exe", "dr2ds.exe"].contains(&p.as_str())).collect();
     if !clash.is_empty() {
         println!("Close these, they fight over the controller: {}", clash.join(", "));
     }
@@ -194,6 +172,24 @@ fn runs_cmd(dir: Option<&String>) -> i32 {
     println!("Page: {}", page.display());
     if std::env::var_os("DIRT_TRIGGERS_NO_BROWSER").is_none() {
         let _ = Command::new("explorer.exe").arg(&page).spawn();
+    }
+    0
+}
+
+/// Makes the stage maps now. The live map does this by itself the first time.
+fn maps_cmd(game: Option<&String>) -> i32 {
+    let Some(game) = game.map(std::path::PathBuf::from).or_else(setup::game_dir) else {
+        println!("DiRT Rally 2.0 not found. Give its folder: dirt-triggers --maps <folder>");
+        return 1;
+    };
+    if let Err(e) = maps::build(&game, &runtime::maps_dir(), &|line| println!("  {line}")) {
+        println!("Cannot make maps from {}: {e}", game.display());
+        return 1;
+    }
+    let (found, missing) = maps::coverage();
+    println!("{found} of {} named stages have a map.", found + missing.len());
+    for name in missing {
+        println!("  no map: {name}");
     }
     0
 }
@@ -309,6 +305,7 @@ fn main() {
         Some("--demo") => demo(),
         Some("--follow") => follow(),
         Some("--runs") => runs_cmd(args.get(1)),
+        Some("--maps") => maps_cmd(args.get(1)),
         Some(a) if a.starts_with('-') || a.starts_with('/') => {
             println!("{HELP}");
             0

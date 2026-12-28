@@ -8,7 +8,7 @@ use crate::controls::{level_leds, Controls, Event};
 use crate::dualsense::device::{self, Device};
 use crate::dualsense::report::{self, parse_input, InputKind, OutputState};
 use crate::effects::{Engine, HapticFrame, Inputs};
-use crate::{live, log};
+use crate::{live, log, maps, setup};
 use crate::recorder::Recorder;
 use crate::telemetry::Telemetry;
 use crate::udp::Receiver;
@@ -65,6 +65,39 @@ static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
 pub fn runs_dir() -> PathBuf {
     module_dir().join("runs")
 }
+
+/// Where the stage maps made from the game's files are kept.
+pub fn maps_dir() -> PathBuf {
+    module_dir().join("maps")
+}
+
+/// Makes the stage maps the first time, without getting in the game's way.
+fn prepare_maps() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    let dir = maps_dir();
+    if maps::load(&dir) {
+        return;
+    }
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    let started = Instant::now();
+    // At first the game may not be running yet.
+    let game = loop {
+        match setup::game_dir() {
+            Some(d) => break d,
+            None if started.elapsed() > Duration::from_secs(180) => return log::write("stage maps: the game was not found"),
+            None => std::thread::sleep(Duration::from_secs(5)),
+        }
+    };
+    let report = |line: String| {
+        log::write(&format!("stage maps: {line}"));
+        live::run_saved();
+    };
+    match maps::build(&game, &dir, &report) {
+        Ok(()) => log::write(&format!("stage maps: made in {:.0} s", started.elapsed().as_secs_f32())),
+        Err(e) => log::write(&format!("stage maps: {e}")),
+    }
+}
+
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
 pub fn shared() -> &'static Arc<Shared> {
@@ -124,7 +157,8 @@ fn start() -> Arc<Shared> {
         // Only the standalone app: nothing should listen from inside the game.
         if cfg.live && APP_MODE.load(Ordering::Relaxed) {
             let port = cfg.live_port;
-            let _ = std::thread::Builder::new().name("live-map".into()).spawn(move || live::run(port, runs_dir()));
+            let _ = std::thread::Builder::new().name("live-map".into()).spawn(move || live::run(port, live::Dirs { runs: runs_dir(), maps: maps_dir() }));
+            let _ = std::thread::Builder::new().name("stage-maps".into()).spawn(prepare_maps);
         }
         let s = shared.clone();
         let (port, fwd) = (cfg.udp_port, cfg.udp_forward_port);
@@ -186,7 +220,11 @@ fn telemetry_loop(shared: &Shared, port: u16, forward: u16) {
                         live::feed(rx.last_packet());
                     }
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if let Some(r) = RECORDER.lock().ok().as_mut().and_then(|r| r.as_mut()) {
+                        r.flush();
+                    }
+                }
                 Err(e) => {
                     log::write(&format!("telemetry socket error: {e}"));
                     break;

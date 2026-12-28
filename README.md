@@ -5,7 +5,9 @@ PS5 controller trigger effects and haptics for **DiRT Rally 2.0** on PC. It runs
 A fork of [mixadze1/dr2-dualsense](https://github.com/mixadze1/dr2-dualsense) (MIT), which wrote the controller,
 telemetry and effects code this is built on. Test recordings from
 [Lyx20010228/rally-dualsense](https://github.com/Lyx20010228/rally-dualsense) (MIT). Car and stage names from
-[ErlerPhilipp/dr2_logger](https://github.com/ErlerPhilipp/dr2_logger) (MIT).
+[ErlerPhilipp/dr2_logger](https://github.com/ErlerPhilipp/dr2_logger) (MIT). How to read the stage files was learned from
+[ego.nefsedit](https://github.com/EgoEngineModding/ego.nefsedit) and
+[Ego-Engine-Modding](https://github.com/EgoEngineModding/Ego-Engine-Modding) (both MIT).
 
 Not affiliated with Codemasters, Electronic Arts, Sony or Valve.
 
@@ -66,17 +68,33 @@ changes apply immediately.
 
 While the game runs, open **http://localhost:8777** in a browser on the same PC. The page shows:
 
-- the whole stage from above with your car on it, and a close-up that turns with the car
+- the whole stage from above, with its road, splits, woods and hills, and your car on it
+- a close-up that turns with the car
 - your best run on the stage as a ghost, your last run as a second one, and the gap in seconds
 - every split, against your best
 
-Click the small map (or press M) to swap the two, and scroll to zoom the close-up. The map comes from your own saved
-runs, so on a stage you have not driven it draws itself as you go. Leave the page open: it connects again by itself the
-next time you play. Only this PC can open it. The port, or switching it off, is under `[live]` in the settings file.
+Click the small map (or press M) to swap the two, and scroll to zoom the close-up. Leave the page open: it connects again
+by itself the next time you play. Only this PC can open it. The port, or switching it off, is under `[live]` in the settings file.
+
+The maps are made from the stage files of your installed game the first time you play, in the background, and kept in the
+`maps` folder next to the program. The game's files are only read. `dirt-triggers --maps` makes them again and lists any
+stage it could not make. A stage without a map draws itself as you drive.
+
+### Explore
+
+In the menus, or when you pause and press **E**, the page turns into a place to look around:
+
+- every stage, also the ones you have not driven; drag to move the map and scroll to zoom
+- your runs on it with time, gap, date and car, one against another (**vs**), and played back at up to 10 times speed
+- the road coloured by speed or by where you lost time, and the speed and gap along the stage
+- notes: click a spot on the road and press **N**, or write one about the whole run. They can also show up while you drive.
+
+It goes back to the live map as soon as you drive. Notes are in `runs/notes.tsv`.
 
 ## Your runs
 
-Every stage run of 10 seconds or more is saved in the `runs` folder next to the program (the newest 100 are kept).
+Every stage run of 10 seconds or more is saved in the `runs` folder next to the program (the newest 100
+are kept, plus your best on each stage and any with a note).
 
 ```
 dirt-triggers --runs
@@ -127,7 +145,7 @@ unknown, so the app above is the default. Build with `cargo build --release --li
 - Suspension speed was read in the wrong unit (mm/s as m/s), which held rumble at maximum for most of a stage.
 - Crashes are detected from sudden deceleration, and hits, slides and shifts are no longer muted off the throttle.
 - New: standalone app, fine haptics, speed-sensitive brake, gear kick, handbrake scrub, tests on real recordings.
-- New: gear lights, strength that follows the car, the run recorder with its page, and the live map.
+- New: gear lights, strength that follows the car, the run recorder with its page, and the live map with Explore.
 
 ## Status
 

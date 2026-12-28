@@ -4,9 +4,11 @@
 //! or a new stage). Packets are written as they arrive, so a run survives the program being
 //! killed: the half-written `.part` file is picked up the next time the recorder starts.
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+use crate::notes;
 
 pub const MAGIC: &[u8; 8] = b"DTRUN001";
 pub const PACKET: usize = 264;
@@ -31,6 +33,10 @@ pub fn field(packet: &[u8], i: usize) -> f32 {
 pub const F_RUN_TIME: usize = 0;
 pub const F_LAP_TIME: usize = 1;
 pub const F_DISTANCE: usize = 2;
+pub const F_Z: usize = 6;
+pub const F_TRACK_LENGTH: usize = 61;
+
+pub const FINISH_SLACK: f32 = 30.0;
 
 struct Run {
     out: BufWriter<File>,
@@ -133,6 +139,14 @@ impl Recorder {
         Some(Run { out, part, last_lap_time: lap_time, last_saved_at: 0.0, first_lap_time: lap_time, max_distance: 0.0, packets: 0, last_flush: Instant::now() })
     }
 
+    /// Writes what is still in memory. Call when the game goes quiet: the run can be looked at
+    /// then, and it only ends once the next one starts.
+    pub fn flush(&mut self) {
+        if let Some(run) = self.run.as_mut() {
+            let _ = run.out.flush();
+        }
+    }
+
     /// Closes the current run. Call when the program stops.
     pub fn finish(&mut self) -> Option<String> {
         let mut run = self.run.take()?;
@@ -150,12 +164,34 @@ impl Recorder {
         ))
     }
 
+    /// Deletes the oldest runs, but never the best one of a stage or one with a note.
     fn prune(&self) {
-        let mut runs = list(&self.dir);
-        while runs.len() > self.keep {
-            let _ = fs::remove_file(runs.remove(0));
+        let runs = list(&self.dir);
+        let Some(extra) = runs.len().checked_sub(self.keep).filter(|n| *n > 0) else { return };
+        // Without the notes we cannot tell which runs matter, so delete nothing.
+        let Ok(noted) = notes::runs(&self.dir) else { return };
+        let ends: Vec<Option<Ends>> = runs.iter().map(|p| ends(p)).collect();
+        let best = |e: &Ends| e.finished() && !ends.iter().flatten().any(|o| o.finished() && o.same_stage(e.length(), e.start_z()) && o.time() < e.time());
+        let old: Vec<&PathBuf> = runs
+            .iter()
+            .zip(&ends)
+            .filter(|(p, e)| !e.as_ref().is_some_and(best) && !noted.contains(&id(p)))
+            .map(|(p, _)| p)
+            .take(extra)
+            .collect();
+        for p in old {
+            let _ = fs::remove_file(p);
         }
     }
+}
+
+/// The run being recorded, if there is enough of it to look at. Its packets are complete up to
+/// the last `flush`.
+pub fn current(dir: &Path) -> Option<(PathBuf, Ends)> {
+    let parts = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "part"));
+    let path = parts.max()?;
+    let e = ends(&path)?;
+    (e.time() - field(&e.first, F_LAP_TIME) >= MIN_SECONDS && e.distance() >= MIN_METRES).then_some((path, e))
 }
 
 /// Saved runs, oldest first.
@@ -165,6 +201,59 @@ pub fn list(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     runs.sort();
     runs
+}
+
+/// What a run is called: its file name, which is when it started.
+pub fn id(path: &Path) -> String {
+    let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    name.split('.').next().unwrap_or_default().to_string()
+}
+
+/// The first and last packet of a run. Enough to list it without reading all of it.
+#[derive(Clone)]
+pub struct Ends {
+    pub first: Vec<u8>,
+    pub last: Vec<u8>,
+}
+
+pub fn ends(path: &Path) -> Option<Ends> {
+    let mut f = File::open(path).ok()?;
+    let packets = f.metadata().ok()?.len().checked_sub(MAGIC.len() as u64)? / PACKET as u64;
+    let mut head = vec![0u8; MAGIC.len() + PACKET];
+    f.read_exact(&mut head).ok()?;
+    let first = head.strip_prefix(MAGIC.as_slice())?.to_vec();
+    let mut last = vec![0u8; PACKET];
+    f.seek(SeekFrom::Start(MAGIC.len() as u64 + packets.checked_sub(1)? * PACKET as u64)).ok()?;
+    f.read_exact(&mut last).ok()?;
+    Some(Ends { first, last })
+}
+
+impl Ends {
+    pub fn length(&self) -> f32 {
+        field(&self.first, F_TRACK_LENGTH)
+    }
+
+    pub fn start_z(&self) -> f32 {
+        field(&self.first, F_Z)
+    }
+
+    pub fn time(&self) -> f32 {
+        field(&self.last, F_LAP_TIME)
+    }
+
+    pub fn distance(&self) -> f32 {
+        field(&self.last, F_DISTANCE)
+    }
+
+    /// The finish line is not exactly at the stage length the game reports.
+    pub fn finished(&self) -> bool {
+        self.length() > 0.0 && self.distance() >= self.length() - FINISH_SLACK
+    }
+
+    /// A reversed stage can share the length, but not the start.
+    pub fn same_stage(&self, length: f32, start_z: f32) -> bool {
+        (self.length() - length).abs() < 0.05 && (self.start_z() - start_z).abs() < 30.0
+    }
 }
 
 /// The packets of a saved run.
@@ -258,10 +347,14 @@ mod tests {
         let mut r = Recorder::new(dir.clone(), 40, 100);
         r.stamp = || "paused".into();
         drive(&mut r, 0.0, 0.0125, 12.0);
+        r.flush();
+        let (path, e) = current(&dir).unwrap();
+        assert!(id(&path) == "paused" && (e.time() - 12.0).abs() < 0.1, "{} {}", path.display(), e.time());
         // Paused: no packets. Then the stage clock carries on from where it was.
         drive(&mut r, 500.0, 12.0125, 12.0);
         assert!(r.finish().is_some());
         assert_eq!(list(&dir).len(), 1);
+        assert!(current(&dir).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -287,6 +380,20 @@ mod tests {
         }
         let names: Vec<String> = list(&dir).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["z1.dtr", "z2.dtr"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn best_runs_and_runs_with_notes_are_never_pruned() {
+        let dir = temp("prune");
+        fs::create_dir_all(&dir).unwrap();
+        for (i, pace) in [1.0, 0.9, 1.1, 0.8, 0.95].iter().enumerate() {
+            fs::write(dir.join(format!("20261226-12000{i}.dtr")), crate::runs::fake_run(*pace, None, 2000.0)).unwrap();
+        }
+        assert!(notes::save(&dir, "a\tsome stage\t20261226-120000\t\t\t\tfirst try").unwrap());
+        Recorder::new(dir.clone(), 40, 3).prune();
+        let left: Vec<String> = list(&dir).iter().map(|p| id(p)).collect();
+        assert_eq!(left, ["20261226-120000", "20261226-120002", "20261226-120004"]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

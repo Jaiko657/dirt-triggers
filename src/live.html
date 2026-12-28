@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live map</title>
 <style>
-  :root { --bg:#0f1318; --panel:#171d24e0; --line:#2a333d; --text:#eef2f5; --muted:#97a4b0; --road:#4a5561; --driven:#5ab0ff; --you:#ffd23f; --best:#c792ff; --last:#ff9e64; --ahead:#5fd38d; --behind:#ff7b7b; }
+  :root { --bg:#0f1318; --panel:#171d24e0; --line:#2a333d; --text:#eef2f5; --muted:#97a4b0; --road:#4a5561; --driven:#5ab0ff; --you:#ffd23f; --best:#c792ff; --last:#ff9e64; --ahead:#5fd38d; --behind:#ff7b7b; --note:#7fe0e6; }
   * { box-sizing:border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:15px/1.35 system-ui, "Segoe UI", sans-serif; overflow:hidden; }
   canvas { display:block; width:100%; height:100%; }
@@ -30,20 +30,67 @@
   #wait { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; background:var(--bg); }
   #wait h1 { font-size:24px; margin:0 0 6px; } #wait p { color:var(--muted); margin:0; max-width:46ch; }
   .key::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; background:var(--c); }
+  #say { color:var(--note); font-size:17px; font-weight:600; max-width:min(36ch, 60vw); white-space:pre-line; overflow-wrap:anywhere; }
+  button, select, input, textarea { font:inherit; color:inherit; }
+  #toexplore, #explore button, #explore select { background:#222b34; border:1px solid var(--line); border-radius:7px; padding:5px 11px; cursor:pointer; }
+  #toexplore:hover, #explore button:hover { border-color:var(--muted); }
+  #explore :focus-visible, #toexplore:focus-visible { outline:2px solid var(--driven); outline-offset:1px; }
+  #explore :disabled { opacity:.5; cursor:default; }
+  #toexplore { position:fixed; left:50%; bottom:48px; transform:translateX(-50%); padding:9px 18px; }
+  #explore { position:fixed; inset:0; background:var(--bg); display:grid; grid-template:minmax(0,1fr) auto / minmax(230px,320px) minmax(0,1fr); }
+  body.exploring > :not(#explore):not(script):not(style) { visibility:hidden; }
+  #xside { grid-row:1 / 3; overflow:auto; padding:14px; background:#141a20; border-right:1px solid var(--line); }
+  #xside h2 { margin:6px 0 2px; font-size:19px; } #xside h3 { margin:18px 0 6px; font-size:13px; color:var(--muted); font-weight:600; } #xside p { margin:0 0 6px; }
+  .muted, #xside small { color:var(--muted); font-size:13px; }
+  #xside input[type=search], #xside textarea { width:100%; background:#0f1419; border:1px solid var(--line); border-radius:7px; padding:7px 9px; resize:vertical; }
+  #xside .row { display:flex; justify-content:space-between; gap:10px; width:100%; text-align:left; background:none; border:0; padding:6px 8px; font-variant-numeric:tabular-nums; }
+  #xside .row span { overflow-wrap:anywhere; white-space:pre-line; } #xside .row small { flex:none; }
+  #xside .row:hover, #xside .run.on { background:#222b34; }
+  #xside .none { opacity:.55; }
+  #xside .run { display:flex; align-items:center; gap:4px; border-radius:7px; } #xside .run .row { flex:1; min-width:0; }
+  #xside .run .row:has(b) { flex-direction:column; gap:0; } #xside .run .row b { font-size:17px; } #xside .run .row:has(b) small { flex:initial; }
+  #xside .run.on { box-shadow:inset 3px 0 var(--you); }
+  #xside .versus { padding:3px 9px; color:var(--muted); } #xside .versus.on { color:var(--bg); background:var(--best); }
+  #xside summary { cursor:pointer; padding:5px 2px; } #xside .link { background:none; border:0; padding:2px 0; color:var(--driven); }
+  #xside .edit { display:block; margin-bottom:6px; } #xside .add { width:100%; margin-top:4px; } #xside .check { display:block; margin-top:12px; font-size:14px; }
+  #xview { position:relative; min-width:0; }
+  #xmap { position:absolute; inset:0; cursor:grab; touch-action:none; } #xmap:active { cursor:grabbing; }
+  #xtools { position:absolute; right:12px; top:12px; display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }
+  #xkey { background:var(--panel); border-radius:7px; padding:6px 10px; font-size:13px; display:flex; gap:8px; align-items:center; } #xkey i { width:16px; height:8px; margin:0 -4px; }
+  #xoff { position:absolute; left:12px; top:12px; background:var(--panel); border-radius:7px; padding:6px 12px; }
+  #xbottom { padding:8px 12px 10px; border-top:1px solid var(--line); }
+  #xbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } #xread { font-variant-numeric:tabular-nums; white-space:pre-wrap; } #xsaved { margin-left:auto; color:var(--muted); font-size:13px; }
+  #xchart { height:130px; margin-top:6px; cursor:ew-resize; touch-action:none; }
+  @media (max-width:700px) { #explore { grid-template:minmax(0,1fr) auto minmax(0,38vh) / minmax(0,1fr); } #xside { grid-row:3; border:0; border-top:1px solid var(--line); } #xchart { height:90px; } }
   [hidden] { display:none !important; }
-  @media (max-width:640px), (max-height:460px) { #time { font-size:22px; } #gap { font-size:28px; } #splits tr:not(.near) { display:none; } #car, #ref { display:none; } #stage { font-size:13px; } #top { max-width:calc(100vw - 200px); } }
+  @media (max-width:640px), (max-height:460px) { #time { font-size:22px; } #gap { font-size:28px; } #splits tr:not(.near) { display:none; } #car, #ref { display:none; } #stage { font-size:13px; } #top { max-width:calc(100vw - 200px); } #toexplore { left:12px; bottom:120px; transform:none; } }
 </style>
 <canvas id="main" aria-label="Map of the stage"></canvas>
 <button id="inset" title="Swap the two maps (M)" aria-label="Swap the two maps"><canvas></canvas></button>
-<div class="panel" id="top"><div id="stage"></div><div id="car"></div><div id="time">0:00.0</div><div id="gap"></div><div id="ref"></div></div>
+<div class="panel" id="top"><div id="stage"></div><div id="car"></div><div id="time">0:00.0</div><div id="gap"></div><div id="ref"></div><div id="say"></div></div>
 <div class="panel" id="splits" hidden><table></table></div>
 <div class="panel" id="speed"><b id="kmh">0</b> <span>km/h</span> &nbsp; <b id="gear">N</b></div>
 <div id="bar"><canvas></canvas></div>
+<button id="toexplore" hidden>Explore times and notes (E)</button>
 <div id="wait"><div><h1 id="waith">Connecting</h1><p id="waitp"></p></div></div>
+<div id="explore" hidden>
+  <div id="xside"></div>
+  <div id="xview">
+    <canvas id="xmap" aria-label="Map of the stage. Drag to move, scroll to zoom, click the road to pick a spot"></canvas>
+    <div id="xoff" hidden>The game is closed. Start it to load more or to write notes.</div>
+    <div id="xtools"><div id="xkey" hidden></div>
+      <select id="xcolor" aria-label="Colour of the run"><option value="plain">Plain line</option><option value="speed">Colour by speed</option><option value="gap">Colour by time lost</option></select>
+      <button id="xin" aria-label="Zoom in">+</button><button id="xout" aria-label="Zoom out">&minus;</button><button id="xfit">Whole stage</button><button id="xlive" title="E">Live map</button></div>
+  </div>
+  <div id="xbottom">
+    <div id="xbar"><button id="xplay" title="Space">Play</button><select id="xrate" aria-label="Speed"><option value="1">1&times;</option><option value="4" selected>4&times;</option><option value="10">10&times;</option></select><span id="xread"></span><span id="xsaved" role="status"></span></div>
+    <canvas id="xchart" aria-label="Speed along the stage. Drag to move along it"></canvas>
+  </div>
+</div>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const css = Object.fromEntries(['bg', 'road', 'driven', 'you', 'best', 'last', 'text', 'muted', 'line'].map(n => [n, getComputedStyle(document.documentElement).getPropertyValue('--' + n).trim()]));
+const css = Object.fromEntries(['bg', 'road', 'driven', 'you', 'best', 'last', 'text', 'muted', 'line', 'ahead', 'behind', 'note'].map(n => [n, getComputedStyle(document.documentElement).getPropertyValue('--' + n).trim()]));
 const clock = (t, n = 1) => { const u = 10 ** n, k = Math.floor(t * u + 1e-6); return Math.floor(k / u / 60) + ':' + (k / u % 60).toFixed(n).padStart(n + 3, '0'); };
 const signed = d => (d < 0 ? '\u2212' : '+') + Math.abs(d).toFixed(1);
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -53,7 +100,75 @@ let stage = null, asked = '', trail = [];
 let mainIsClose = localStorage.getItem('close') === '1', zoom = +localStorage.getItem('zoom') || 1, turn = null;
 
 // The game's x grows to the left when z points up, so maps are drawn with -x, and -z because screens grow down.
+const SIDE = '#39434e', TREE = '#2f5c45';
 const line = r => { const p = new Path2D(); for (let i = 0; i < r.length; i++) p[i ? 'lineTo' : 'moveTo'](-r[i][0], -r[i][1]); return p; };
+
+const bounds = pts => { let b = [Infinity, -Infinity, Infinity, -Infinity]; for (const [x, z] of pts) b = [Math.min(b[0], -x), Math.max(b[1], -x), Math.min(b[2], -z), Math.max(b[3], -z)]; return b; };
+const readRun = r => { if (r) { r.pts = r.x.map((x, i) => [x, r.z[i]]); r.path = line(r.pts); } return r; };
+
+let notes = [];
+fetch('notes').then(r => r.json()).then(n => { notes = n; }).catch(() => {});
+
+// ---- the game's own maps ----
+// One per location: its roads, trees and hills. Everything is kept as the screen shows it (-x, -z).
+const worlds = {};
+const world = place => worlds[place] ||= fetch('map?' + place).then(r => { if (!r.ok) throw 0; return r.json(); }).then(buildWorld).catch(() => { delete worlds[place]; return null; });
+const CELL = 100;
+function buildWorld(m) {
+  for (const r of m.routes) {
+    const all = r.x.map((x, i) => [x, r.z[i]]);
+    r.whole = line(all);
+    // The stage itself runs from the start line to the finish; the road goes on a little.
+    const on = r.d.map((d, i) => i).filter(i => r.d[i] >= -0.5 && r.d[i] <= r.len + 0.5);
+    r.sd = on.map(i => r.d[i]); r.pts = on.map(i => all[i]); r.path = line(r.pts);
+    const e = r.edges, p = r.road = new Path2D();
+    if (e.length > 8) { for (let i = 0; i < e.length; i += 4) p[i ? 'lineTo' : 'moveTo'](-e[i], -e[i + 1]); for (let i = e.length - 4; i >= 0; i -= 4) p.lineTo(-e[i + 2], -e[i + 3]); p.closePath(); } else r.road = null;
+  }
+  const grid = m.grid = new Map();
+  for (let i = 0; i < m.trees.length; i += 2) { const x = -m.trees[i], y = -m.trees[i + 1], k = Math.floor(x / CELL) + ',' + Math.floor(y / CELL); (grid.get(k) || grid.set(k, []).get(k)).push(x, y); }
+  // Hills lit from the top left, one pixel per height, fading out at the edge.
+  const H = m.hills;
+  if (H) {
+    const w = H.w, h = H.h.length / w, c = m.shade = document.createElement('canvas'), g = (c.width = w, c.height = h, c.getContext('2d')), im = g.createImageData(w, h);
+    const at = (px, py) => H.h[Math.max(0, Math.min(h - 1, py)) * w + w - 1 - Math.max(0, Math.min(w - 1, px))];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = (at(x + 1, y) - at(x - 1, y)) / 2 / H.step, sy = (at(x, y + 1) - at(x, y - 1)) / 2 / H.step;
+      const light = Math.max(0, Math.min(1, 0.4 + (sx + sy) * 1.1)), i = (y * w + x) * 4;
+      im.data[i] = 12 + 48 * light; im.data[i + 1] = 18 + 58 * light; im.data[i + 2] = 22 + 52 * light;
+      im.data[i + 3] = 255 * Math.min(1, Math.min(x, y, w - 1 - x, h - 1 - y) / 16);
+    }
+    g.putImageData(im, 0, 0);
+    m.area = [-(H.x + (w - 0.5) * H.step), -(H.z + 0.5 * H.step), w * H.step, h * H.step];
+  }
+  // All the trees as one picture, for when they are too small to draw one by one.
+  if (m.trees.length) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < m.trees.length; i += 2) { const x = -m.trees[i], y = -m.trees[i + 1]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const per = Math.max(3, Math.max(x1 - x0, y1 - y0) / 3000), c = m.wood = document.createElement('canvas');
+    c.width = Math.ceil((x1 - x0) / per) + 4; c.height = Math.ceil((y1 - y0) / per) + 4;
+    const g = c.getContext('2d'), s = Math.max(1.6, 6 / per);
+    g.fillStyle = TREE; g.globalAlpha = 0.85;
+    for (let i = 0; i < m.trees.length; i += 2) g.fillRect((-m.trees[i] - x0) / per + 2 - s / 2, (-m.trees[i + 1] - y0) / per + 2 - s / 2, s, s);
+    m.woodArea = [x0 - 2 * per, y0 - 2 * per, c.width * per, c.height * per];
+  }
+  return m;
+}
+// Hills, trees and the location's roads. `box` is the part in view: left, right, top, bottom.
+function land(g, m, k, box, route) {
+  if (m.shade) g.drawImage(m.shade, ...m.area);
+  if (k > 0.45) {
+    const p = new Path2D(), r = 2.6;
+    for (let i = Math.floor(box[0] / CELL); i <= box[1] / CELL; i++) for (let j = Math.floor(box[2] / CELL); j <= box[3] / CELL; j++) {
+      const t = m.grid.get(i + ',' + j);
+      if (t) for (let n = 0; n < t.length; n += 2) { p.moveTo(t[n] + r, t[n + 1]); p.arc(t[n], t[n + 1], r, 0, 7); }
+    }
+    g.fillStyle = TREE; g.fill(p);
+  } else if (m.wood) g.drawImage(m.wood, ...m.woodArea);
+  g.strokeStyle = SIDE; g.lineWidth = Math.max(1.5 / k, 5);
+  m.routes.forEach((r, i) => { if (i !== route) g.stroke(r.whole); });
+  const own = m.routes[route];
+  if (own.road && k > 0.45) { g.fillStyle = g.strokeStyle = css.road; g.lineWidth = 2.5; g.fill(own.road); g.stroke(own.road); }
+}
 
 async function askStage() {
   const key = cur.run + '/' + cur.saved;
@@ -63,11 +178,16 @@ async function askStage() {
     const s = await (await fetch('stage')).json();
     if (asked !== key) return;
     if (s.run !== cur.run) { asked = ''; return; }
-    for (const r of [s.best, s.last]) if (r) { r.pts = r.x.map((x, i) => [x, r.z[i]]); }
-    // The map is the run that got furthest.
+    readRun(s.best); readRun(s.last);
+    s.world = s.map ? await world(s.map.place) : null;
+    if (asked !== key) return;
+    // The road is the game's own, or else the run that got furthest.
     const m = [s.best, s.last].filter(Boolean).sort((a, b) => b.dist - a.dist)[0];
-    s.route = m ? m.pts : null;
-    s.path = m ? line(m.pts) : null;
+    s.road = s.world ? s.world.routes[s.map.route] : null;
+    s.route = s.road ? s.road.pts : m ? m.pts : null;
+    s.path = s.road ? s.road.path : m ? m.path : null;
+    s.sp = s.road ? s.road.sp.map(d => alongRoad(s.road, d)) : s.best ? s.best.sp.map(([, d]) => posAt(s.best, d / s.best.step)) : [];
+    s.end = s.road ? s.road.pts[s.road.pts.length - 1] : s.best && s.best.fin ? s.best.pts[s.best.pts.length - 1] : null;
     stage = s;
     trail = s.trail;
     drawPanels();
@@ -84,22 +204,9 @@ function rowAt(r, t) {
   return lo + (t - r.t[lo]) / Math.max(1e-3, r.t[hi] - r.t[lo]);
 }
 const posAt = (r, i) => { const k = Math.min(Math.floor(i), r.pts.length - 2); return [lerp(r.pts[k][0], r.pts[k + 1][0], i - k), lerp(r.pts[k][1], r.pts[k + 1][1], i - k)]; };
+const alongRoad = (r, d) => { let i = r.sd.findIndex(e => e >= d); if (i < 0) i = r.sd.length - 1; if (i === 0) return r.pts[0]; const k = (d - r.sd[i - 1]) / (r.sd[i] - r.sd[i - 1]); return [lerp(r.pts[i - 1][0], r.pts[i][0], k), lerp(r.pts[i - 1][1], r.pts[i][1], k)]; };
 // At the finish the game stops its clock or goes silent.
 const finished = () => cur.len > 0 && cur.d >= cur.len - 5 && (!cur.on || performance.now() - curAt > 300);
-
-const source = new EventSource('events');
-source.onmessage = e => {
-  const s = JSON.parse(e.data);
-  if (cur && s.run !== cur.run) { prev = null; trail = []; stage = null; turn = null; }
-  else if (cur && s.lap !== cur.lap) prev = cur;
-  if (!cur || s.lap !== cur.lap || s.run !== cur.run) curAt = performance.now();
-  cur = s;
-  const end = trail[trail.length - 1];
-  if (!end || Math.hypot(s.x - end[0], s.z - end[1]) > 4) trail.push([s.x, s.z]);
-  askStage();
-  drawPanels();
-};
-source.onerror = () => { cur = prev = stage = null; asked = ''; trail = []; waiting('The game is not running', 'Start DiRT Rally 2.0 from Steam. This page connects by itself.'); };
 
 function waiting(title, text) { $('wait').hidden = !title; if (title) { $('waith').textContent = title; $('waitp').textContent = text; } }
 
@@ -119,8 +226,10 @@ function drawPanels() {
   const about = r => (r.fin ? clock(r.time) : (r.dist / 1000).toFixed(1) + ' km, not finished') + ', ' + r.car;
   if ($('ref')._for !== stage) {
     $('ref')._for = stage;
-    $('ref').replaceChildren(...(!stage ? [] : !b ? ['First run here: the map draws itself as you drive'] : [key(css.best, (b.fin ? 'Best ' : 'Furthest ') + about(b)), ...(stage.last ? [key(css.last, 'Last ' + about(stage.last))] : [])]));
+    $('ref').replaceChildren(...(!stage ? [] : !b ? [stage.road ? 'First run here' : 'First run here: the map draws itself as you drive'] : [key(css.best, (b.fin ? 'Best ' : 'Furthest ') + about(b)), ...(stage.last ? [key(css.last, 'Last ' + about(stage.last))] : [])]));
   }
+  const say = stage && localStorage.getItem('notes') === '1' ? notes.filter(n => n.stage === stage.track && !n.run && n.d - cur.d > -20 && n.d - cur.d < Math.max(120, cur.v * 1.4)).sort((a, b) => a.d - b.d)[0] : null;
+  $('say').textContent = say ? say.text : '';
   $('kmh').textContent = cur.v;
   $('gear').textContent = cur.g < 0 ? 'R' : cur.g < 1 ? 'N' : cur.g;
   // One row per split: this run's time, and the gap to the best run there.
@@ -148,11 +257,31 @@ function fit(c) {
 }
 function dot(g, p, r, color) { g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fillStyle = color; g.fill(); g.lineWidth = 2; g.strokeStyle = css.bg; g.stroke(); }
 
+function marks(g, to, splits, start, end, small) {
+  splits.forEach((s, i) => {
+    const p = to(s);
+    g.beginPath(); g.arc(p[0], p[1], small ? 2.5 : 5, 0, 7); g.fillStyle = css.bg; g.fill(); g.lineWidth = 1.5; g.strokeStyle = css.text; g.stroke();
+    if (!small) { g.fillStyle = css.muted; g.font = '12px system-ui, "Segoe UI", sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillText('S' + (i + 1), p[0] + 9, p[1] - 7); }
+  });
+  if (start) { const p = to(start), r = small ? 3 : 5; g.beginPath(); g.moveTo(p[0] - r, p[1] - r); g.lineTo(p[0] + r, p[1]); g.lineTo(p[0] - r, p[1] + r); g.closePath(); g.fillStyle = css.text; g.fill(); }
+  if (end) { const p = to(end); g.fillStyle = css.text; g.fillRect(p[0] - 5, p[1] - 5, 10, 10); }
+}
+function pin(g, p, text, on) {
+  g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(p[0] - 6, p[1] - 13); g.arc(p[0], p[1] - 15, 7, Math.PI * 0.85, Math.PI * 2.15); g.closePath();
+  g.fillStyle = css.note; g.fill(); g.lineWidth = on ? 3 : 1.5; g.strokeStyle = on ? css.text : css.bg; g.stroke();
+  if (!text) return;
+  const t = text.split('\n')[0], s = t.length > 34 ? t.slice(0, 33) + '\u2026' : t;
+  g.font = '600 13px system-ui, "Segoe UI", sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.lineWidth = 4; g.strokeStyle = css.bg; g.strokeText(s, p[0] + 12, p[1] - 10); g.fillStyle = css.note; g.fillText(s, p[0] + 12, p[1] - 10);
+}
+const livePins = (g, to) => { if (stage && localStorage.getItem('notes') === '1') for (const n of notes) if (n.stage === stage.track && !n.run) pin(g, to([+n.x, +n.z]), ''); };
+
 // Strokes the road and what has been driven. `k` is pixels per metre; `to` places a game point on the canvas.
-function road(g, place, k, wide, thin) {
+function road(g, place, k, wide, thin, box) {
   g.save();
   place(g);
-  if (stage && stage.path) { g.lineWidth = wide / k; g.strokeStyle = css.road; g.stroke(stage.path); }
+  if (stage && stage.world) land(g, stage.world, k, box, stage.map.route);
+  if (stage && stage.path && !(stage.road && stage.road.road && k > 0.45)) { g.lineWidth = wide / k; g.strokeStyle = css.road; g.stroke(stage.path); }
   if (trail.length > 1) { g.lineWidth = thin / k; g.strokeStyle = css.driven; g.stroke(line(trail)); }
   g.restore();
 }
@@ -173,30 +302,24 @@ function drawWhole(c, me, ghosts, small) {
   k = Math.max(k, 1e-4);
   const ox = left + (w - left - right - (x1 - x0) * k) / 2 - x0 * k, oy = top + (h - top - bottom - (y1 - y0) * k) / 2 - y0 * k;
   const to = p => [ox - p[0] * k, oy - p[1] * k];
-  road(g, g => { g.translate(ox, oy); g.scale(k, k); }, k, small ? 3 : 5, small ? 2 : 3);
-  const b = stage && stage.best;
-  if (b) {
-    b.sp.forEach(([, d], i) => {
-      const p = to(posAt(b, d / b.step));
-      g.beginPath(); g.arc(p[0], p[1], small ? 2.5 : 5, 0, 7); g.fillStyle = css.bg; g.fill(); g.lineWidth = 1.5; g.strokeStyle = css.text; g.stroke();
-      if (!small) { g.fillStyle = css.muted; g.font = '12px system-ui, "Segoe UI", sans-serif'; g.fillText('S' + (i + 1), p[0] + 9, p[1] - 7); }
-    });
-    if (b.fin) { const p = to(b.pts[b.pts.length - 1]); g.fillStyle = css.text; g.fillRect(p[0] - 5, p[1] - 5, 10, 10); }
-  }
+  road(g, g => { g.translate(ox, oy); g.scale(k, k); }, k, small ? 3 : 5, small ? 2 : 3, [-ox / k, (w - ox) / k, -oy / k, (h - oy) / k]);
+  if (stage) marks(g, to, stage.sp || [], null, stage.end, small);
+  livePins(g, to);
   for (const x of ghosts) dot(g, to(x.p), small ? 5 : 7, x.color);
   dot(g, to(me.p), small ? 6 : 9, css.you);
 }
 
 function drawClose(c, me, ghosts, small) {
   const [g, w, h] = fit(c), k = Math.min(w, h) / (small ? 260 : 380) * zoom, cx = w / 2, cy = h * 0.68;
+  const far = Math.hypot(w / 2, cy) / k;
   // Turned so the car always points up.
   const a = Math.atan2(-me.hx, me.hz);
   turn = turn == null ? a : turn + Math.atan2(Math.sin(a - turn), Math.cos(a - turn)) * 0.15;
   const s = Math.sin(-turn), q = Math.cos(-turn);
   const to = p => { const x = me.p[0] - p[0], y = me.p[1] - p[1]; return [cx + (x * q - y * s) * k, cy + (x * s + y * q) * k]; };
-  road(g, g => { g.translate(cx, cy); g.scale(k, k); g.rotate(-turn); g.translate(me.p[0], me.p[1]); }, k, Math.max(8, 9 * k), 3);
-  const b = stage && stage.best;
-  if (b) b.sp.forEach(([, d], i) => { const p = to(posAt(b, d / b.step)); g.fillStyle = css.text; g.font = '600 13px system-ui, "Segoe UI", sans-serif'; g.beginPath(); g.arc(p[0], p[1], 4, 0, 7); g.fill(); g.fillText('S' + (i + 1), p[0] + 5 * k + 8, p[1] + 4); });
+  road(g, g => { g.translate(cx, cy); g.scale(k, k); g.rotate(-turn); g.translate(me.p[0], me.p[1]); }, k, Math.max(8, 9 * k), 3, [-me.p[0] - far, -me.p[0] + far, -me.p[1] - far, -me.p[1] + far]);
+  if (stage) (stage.sp || []).forEach((s, i) => { const p = to(s); g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = css.text; g.font = '600 13px system-ui, "Segoe UI", sans-serif'; g.beginPath(); g.arc(p[0], p[1], 4, 0, 7); g.fill(); g.fillText('S' + (i + 1), p[0] + 5 * k + 8, p[1] + 4); });
+  livePins(g, to);
   for (const x of ghosts) dot(g, to(x.p), small ? 6 : 9, x.color);
   g.save(); g.translate(cx, cy); g.rotate(a - turn); const r = small ? 9 : 14;
   g.beginPath(); g.moveTo(0, -r * 1.25); g.lineTo(r * 0.85, r); g.lineTo(0, r * 0.55); g.lineTo(-r * 0.85, r); g.closePath();
@@ -207,13 +330,14 @@ function drawBar(me, ghosts) {
   const [g, w] = fit($('bar').firstElementChild), X = d => 8 + (w - 16) * Math.max(0, Math.min(1, d / cur.len));
   g.lineWidth = 4; g.strokeStyle = css.road; g.beginPath(); g.moveTo(X(0), 8); g.lineTo(X(cur.len), 8); g.stroke();
   g.strokeStyle = css.driven; g.beginPath(); g.moveTo(X(0), 8); g.lineTo(X(me.d), 8); g.stroke();
-  if (stage && stage.best) for (const [, d] of stage.best.sp) { g.fillStyle = css.text; g.fillRect(X(d) - 1, 2, 2, 12); }
+  if (stage) for (const d of stage.road ? stage.road.sp : stage.best ? stage.best.sp.map(p => p[1]) : []) { g.fillStyle = css.text; g.fillRect(X(d) - 1, 2, 2, 12); }
   for (const x of ghosts) dot(g, [X(x.d), 8], 5, x.color);
   dot(g, [X(me.d), 8], 6, css.you);
 }
 
 function frame(now) {
   requestAnimationFrame(frame);
+  if (X.open) return X.frame(now);
   if (!cur || !(cur.len > 0)) return;
   // Samples arrive about 30 times a second: draw between the last two so that the car glides.
   const p = prev && Math.hypot(cur.x - prev.x, cur.z - prev.z) < 60 ? prev : cur;
@@ -226,11 +350,41 @@ function frame(now) {
   drawClose(close, me, ghosts, !mainIsClose);
   drawBar(me, ghosts);
 }
-requestAnimationFrame(frame);
 
 const swap = () => { mainIsClose = !mainIsClose; localStorage.setItem('close', mainIsClose ? '1' : '0'); };
 $('inset').addEventListener('click', swap);
-addEventListener('keydown', e => { if (e.key === 'm' || e.key === 'M') swap(); });
-addEventListener('wheel', e => { zoom = Math.max(0.3, Math.min(4, zoom * Math.exp(-e.deltaY / 600))); localStorage.setItem('zoom', zoom); }, { passive: true });
+const toggle = () => { if (X.open) { if (cur && cur.len > 0) closeExplore(); } else if (cur && !cur.on) openExplore(); };
+$('toexplore').addEventListener('click', toggle);
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if ((e.key === 'm' || e.key === 'M') && !X.open) swap();
+  if (e.key === 'e' || e.key === 'E') toggle();
+});
+addEventListener('wheel', e => { if (X.open) return; zoom = Math.max(0.3, Math.min(4, zoom * Math.exp(-e.deltaY / 600))); localStorage.setItem('zoom', zoom); }, { passive: true });
+</script>
+<script src="explore.js"></script>
+<script>
+const source = new EventSource('events');
+source.onmessage = e => {
+  const s = JSON.parse(e.data);
+  // Driving always brings the live map back; Explore is for when the game is quiet.
+  if (s.on && !(cur && cur.on)) closeExplore();
+  if (cur && s.saved !== cur.saved && X.open) loadList();
+  if (X.off) loadList();
+  if (cur && s.run !== cur.run) { prev = null; trail = []; stage = null; turn = null; }
+  else if (cur && s.lap !== cur.lap) prev = cur;
+  if (!cur || s.lap !== cur.lap || s.run !== cur.run) curAt = performance.now();
+  cur = s;
+  const end = trail[trail.length - 1];
+  if (!end || Math.hypot(s.x - end[0], s.z - end[1]) > 4) trail.push([s.x, s.z]);
+  askStage();
+  drawPanels();
+  $('toexplore').hidden = cur.on;
+  $('xlive').hidden = !(cur.len > 0);
+  if (!(cur.len > 0)) openExplore();
+};
+source.onerror = () => { cur = prev = stage = null; asked = ''; trail = []; offline(true); $('toexplore').hidden = $('xlive').hidden = true; waiting('The game is not running', 'Start DiRT Rally 2.0 from Steam. This page connects by itself.'); };
+$('xlive').onclick = toggle;
+requestAnimationFrame(frame);
 </script>
 </html>
