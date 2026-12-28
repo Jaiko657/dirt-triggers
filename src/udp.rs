@@ -8,6 +8,7 @@ pub struct Receiver {
     socket: UdpSocket,
     forward: Option<SocketAddr>,
     buf: Vec<u8>,
+    len: usize,
 }
 
 impl Receiver {
@@ -19,16 +20,22 @@ impl Receiver {
         } else {
             None
         };
-        Ok(Receiver { socket, forward, buf: vec![0u8; 2048] })
+        Ok(Receiver { socket, forward, buf: vec![0u8; 2048], len: 0 })
     }
 
     pub fn local_port(&self) -> u16 {
         self.socket.local_addr().map(|a| a.port()).unwrap_or(0)
     }
 
+    /// The bytes of the packet `recv` just returned.
+    pub fn last_packet(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+
     pub fn recv(&mut self) -> io::Result<Option<Telemetry>> {
         match self.socket.recv_from(&mut self.buf) {
             Ok((n, _)) => {
+                self.len = n;
                 if let Some(addr) = self.forward {
                     let _ = self.socket.send_to(&self.buf[..n], addr);
                 }

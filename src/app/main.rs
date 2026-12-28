@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 
 use xinput9_1_0::dualsense::device;
 use xinput9_1_0::telemetry::Telemetry;
-use xinput9_1_0::{haptics_audio, log, runtime, setup};
+use xinput9_1_0::{haptics_audio, log, runs, runtime, setup};
 
 const GAME: &str = "dirtrally2.exe";
 const DLL: &str = "xinput9_1_0.dll";
@@ -26,6 +26,7 @@ dirt-triggers - PS5 trigger and haptic effects for DiRT Rally 2.0
   dirt-triggers --setup          switch on game telemetry and show the Steam launch option
   dirt-triggers --demo           feel every effect without the game
   dirt-triggers --check          show what is connected and working
+  dirt-triggers --runs           open a page of your saved stage runs, compared and explained
   dirt-triggers                  run until Ctrl+C
   dirt-triggers <game command>   start the game and stop with it (used by Steam)
 
@@ -173,6 +174,30 @@ fn check() {
     }
 }
 
+/// Builds the runs page next to the recordings and opens it in the browser.
+fn runs_cmd(dir: Option<&String>) -> i32 {
+    let dir = dir.map(std::path::PathBuf::from).unwrap_or_else(runtime::runs_dir);
+    let all = runs::load_all(&dir);
+    println!("{} saved run{} in {}", all.len(), if all.len() == 1 { "" } else { "s" }, dir.display());
+    for r in all.iter().rev().take(15) {
+        println!("  {}  {}  {}  {}{}", r.id, runs::clock(r.time), r.track, r.car, if r.finished { "" } else { "  (not finished)" });
+    }
+    if std::fs::create_dir_all(&dir).is_err() {
+        println!("Cannot create {}", dir.display());
+        return 1;
+    }
+    let page = dir.join("runs.html");
+    if let Err(e) = std::fs::write(&page, runs::page(&all)) {
+        println!("Cannot write {}: {e}", page.display());
+        return 1;
+    }
+    println!("Page: {}", page.display());
+    if std::env::var_os("DIRT_TRIGGERS_NO_BROWSER").is_none() {
+        let _ = Command::new("explorer.exe").arg(&page).spawn();
+    }
+    0
+}
+
 fn setup_cmd() {
     if game_running() {
         println!("Close DiRT Rally 2.0 first.");
@@ -283,6 +308,7 @@ fn main() {
         }
         Some("--demo") => demo(),
         Some("--follow") => follow(),
+        Some("--runs") => runs_cmd(args.get(1)),
         Some(a) if a.starts_with('-') || a.starts_with('/') => {
             println!("{HELP}");
             0

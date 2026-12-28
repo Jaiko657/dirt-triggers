@@ -9,6 +9,7 @@ use crate::dualsense::device::{self, Device};
 use crate::dualsense::report::{self, parse_input, InputKind, OutputState};
 use crate::effects::{Engine, HapticFrame, Inputs};
 use crate::log;
+use crate::recorder::Recorder;
 use crate::telemetry::Telemetry;
 use crate::udp::Receiver;
 use crate::xinput::{map_pad, XInputState};
@@ -22,6 +23,9 @@ static STOP: AtomicBool = AtomicBool::new(false);
 /// Stops sending effects and leaves the controller with loose triggers.
 pub fn stop() {
     STOP.store(true, Ordering::SeqCst);
+    if let Some(note) = RECORDER.lock().ok().and_then(|mut r| r.as_mut().and_then(|r| r.finish())) {
+        log::write(&note);
+    }
     std::thread::sleep(Duration::from_millis(60));
     reset_controller_on_exit();
 }
@@ -55,6 +59,12 @@ struct ResetTarget {
 }
 
 static RESET: Mutex<Option<ResetTarget>> = Mutex::new(None);
+static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
+
+/// Where stage runs are saved.
+pub fn runs_dir() -> PathBuf {
+    module_dir().join("runs")
+}
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
 pub fn shared() -> &'static Arc<Shared> {
@@ -106,6 +116,11 @@ fn start() -> Arc<Shared> {
         hd_active: AtomicBool::new(false),
     });
     if !NO_UDP.load(Ordering::Relaxed) {
+        if cfg.record {
+            if let Ok(mut r) = RECORDER.lock() {
+                *r = Some(Recorder::new(runs_dir(), cfg.record_rate, cfg.record_keep));
+            }
+        }
         let s = shared.clone();
         let (port, fwd) = (cfg.udp_port, cfg.udp_forward_port);
         let _ = std::thread::Builder::new()
@@ -157,6 +172,11 @@ fn telemetry_loop(shared: &Shared, port: u16, forward: u16) {
                     }
                     if let Ok(mut g) = shared.telemetry.lock() {
                         *g = Some((t, Instant::now()));
+                    }
+                    if !STOP.load(Ordering::SeqCst) {
+                        if let Some(note) = RECORDER.lock().ok().and_then(|mut r| r.as_mut().and_then(|r| r.packet(rx.last_packet()))) {
+                            log::write(&note);
+                        }
                     }
                 }
                 Ok(None) => {}
@@ -232,6 +252,7 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
     let mut last_stats = Instant::now();
     let clock0 = Instant::now();
     let mut last_mode = (false, false);
+    let mut last_car: Option<String> = None;
     let app = APP_MODE.load(Ordering::Relaxed);
     // Steam also writes to the controller, so repeat our state often enough to win.
     let resend = Duration::from_millis(if app { 100 } else { 1000 });
@@ -344,6 +365,14 @@ fn device_loop(shared: &Shared, mut cfg: Config, mut cfg_mtime: Option<SystemTim
                     (false, false) => "no live telemetry (menu or replay): triggers released",
                 });
                 last_mode = mode;
+            }
+            let car = engine.car.as_ref().map(|c| c.name.clone());
+            if mode.0 && car != last_car {
+                match &engine.car {
+                    Some(c) => log::write(&format!("car: {} ({}), feel {:?}", c.name, c.class, if cfg.per_car { c.feel } else { crate::gamedata::Feel::Mid })),
+                    None => log::write("car: not in the list, standard feel"),
+                }
+                last_car = car;
             }
             if let Some(f) = &feedback {
                 if now < f.until {

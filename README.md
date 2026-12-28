@@ -4,7 +4,8 @@ PS5 controller trigger effects and haptics for **DiRT Rally 2.0** on PC. It runs
 
 A fork of [mixadze1/dr2-dualsense](https://github.com/mixadze1/dr2-dualsense) (MIT), which wrote the controller,
 telemetry and effects code this is built on. Test recordings from
-[Lyx20010228/rally-dualsense](https://github.com/Lyx20010228/rally-dualsense) (MIT).
+[Lyx20010228/rally-dualsense](https://github.com/Lyx20010228/rally-dualsense) (MIT). Car and stage names from
+[ErlerPhilipp/dr2_logger](https://github.com/ErlerPhilipp/dr2_logger) (MIT).
 
 Not affiliated with Codemasters, Electronic Arts, Sony or Valve.
 
@@ -16,6 +17,10 @@ Not affiliated with Codemasters, Electronic Arts, Sony or Valve.
 | **Throttle (R2)** | Buzzes harder with more wheelspin, pulses at the rev limiter, kicks on gear changes. |
 | **Grips** | Road texture, tyre scrub, handbrake slides, gear clunks, bumps and crashes, on the side they happen. |
 | **Light bar** | Rev meter, flashing red at the limiter. |
+| **Small lights** | The gear: one to five lights (sixth also shows five), the outer two for reverse. |
+
+The strength follows the car: a Group B or R5 car kicks and buzzes a little harder than a small front-wheel-drive
+one. Cars the app does not know feel the same as before. Switch this off with `per_car = false`.
 
 By USB cable the grips use the controller's fine haptics. By Bluetooth they use normal rumble.
 PS4 controllers work in the game through Steam Input, without these effects.
@@ -57,6 +62,24 @@ and is expected. Do not run DS4Windows or DSX at the same time.
 Tap the **mute button** to step through 100%, 60%, 30% and off. For more, edit `dr2_dualsense.ini` next to the program;
 changes apply immediately.
 
+## Your runs
+
+Every stage run of 10 seconds or more is saved in the `runs` folder next to the program (the newest 100 are kept).
+
+```
+dirt-triggers --runs
+```
+
+opens a page in your browser with every run by stage. Pick a run and it is compared with your best on that stage:
+
+- where you lost and gained time, with the likely reason (braked earlier, slower through the corner, a stop)
+- a map of the stage coloured by where the time went
+- speed, gap and pedal charts that follow your pointer
+- how much of the run was at full throttle, braking, on neither pedal, with wheels spinning or locked
+
+The page is one file, `runs/runs.html`, and needs no internet. Recording is switched off with `enabled = false` under
+`[recorder]` in the settings file.
+
 ## If something is wrong
 
 - **No effects:** run `dirt-triggers --check` with the game closed. Then look at `dr2_dualsense.log` next to the program.
@@ -92,11 +115,13 @@ unknown, so the app above is the default. Build with `cargo build --release --li
 - Suspension speed was read in the wrong unit (mm/s as m/s), which held rumble at maximum for most of a stage.
 - Crashes are detected from sudden deceleration, and hits, slides and shifts are no longer muted off the throttle.
 - New: standalone app, fine haptics, speed-sensitive brake, gear kick, handbrake scrub, tests on real recordings.
+- New: gear lights, strength that follows the car, and the run recorder with its page.
 
 ## Status
 
-Tested with a DualSense over USB in time trial. Bluetooth, the DualSense Edge and online modes have not been tested.
+Tested with a DualSense over USB in time trial. The run recorder is new: stage and car names come from a
+community table and may be missing for some content, and rallycross laps are saved as separate runs. Bluetooth, the DualSense Edge and online modes have not been tested.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The recordings in `fixtures/` have their own notice in `fixtures/README.md`.
+MIT, see [LICENSE](LICENSE). The recordings in `fixtures/` and the tables in `src/data/` have their own notices in the README of each folder.
