@@ -78,7 +78,9 @@ by itself the next time you play. Only this PC can open it. The port, or switchi
 
 The maps are made from the stage files of your installed game the first time you play, in the background, and kept in the
 `maps` folder next to the program. The game's files are only read. `dirt-triggers --maps` makes them again and lists any
-stage it could not make. A stage without a map draws itself as you drive.
+stage it could not make. New Zealand, Australia, Poland, Argentina, Spain and the USA
+have maps. The files of the other countries appear to be encrypted, so they are left alone, and rallycross is not supported
+yet. A stage without a map draws itself as you drive.
 
 ### Explore
 
