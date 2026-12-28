@@ -18,6 +18,7 @@ const F_THROTTLE: usize = 29;
 const F_STEER: usize = 30;
 const F_BRAKE: usize = 31;
 const F_GEAR: usize = 33;
+const F_SECTOR: usize = 48;
 const F_TRACK_LENGTH: usize = 61;
 const F_MAX_RPM: usize = 63;
 const F_IDLE_RPM: usize = 64;
@@ -36,6 +37,8 @@ pub struct Run {
     pub finished: bool,
     /// Stage clock at the last row: the stage time if finished.
     pub time: f32,
+    /// Stage clock at the last packet. Rows stop up to one step short of the finish.
+    pub clock_end: f32,
     pub distance: f32,
     pub step: f32,
     pub t: Vec<f32>,
@@ -50,6 +53,8 @@ pub struct Run {
     pub z: Vec<f32>,
     pub spin: Vec<f32>,
     pub lock: Vec<f32>,
+    /// (stage clock, metres) at each split.
+    pub splits: Vec<(f32, f32)>,
 }
 
 pub fn load(path: &Path) -> Option<Run> {
@@ -80,6 +85,9 @@ pub fn load(path: &Path) -> Option<Run> {
     let mut slowest = f32::MAX;
     for p in &packets {
         let d = field(p, recorder::F_DISTANCE);
+        if prev.is_some_and(|q| field(p, F_SECTOR) > field(q, F_SECTOR)) {
+            run.splits.push((time(p), d));
+        }
         let speed = field(p, F_SPEED).abs();
         let w = [field(p, F_WHEELS), field(p, F_WHEELS + 1), field(p, F_WHEELS + 2), field(p, F_WHEELS + 3)].map(f32::abs);
         let fastest = w.iter().fold(0.0f32, |a, b| a.max(*b));
@@ -118,10 +126,11 @@ pub fn load(path: &Path) -> Option<Run> {
     run.distance = (run.t.len() - 1) as f32 * run.step;
     run.finished = length > 0.0 && run.distance >= length - FINISH_SLACK;
     run.time = *run.t.last()?;
+    run.clock_end = time(last);
     Some(run)
 }
 
-fn text(out: &mut String, s: &str) {
+pub(crate) fn text(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -137,7 +146,7 @@ fn text(out: &mut String, s: &str) {
     out.push('"');
 }
 
-fn numbers(out: &mut String, name: &str, v: &[f32], decimals: usize) {
+pub(crate) fn numbers(out: &mut String, name: &str, v: &[f32], decimals: usize) {
     let _ = write!(out, ",\"{name}\":[");
     for (i, x) in v.iter().enumerate() {
         if i > 0 {

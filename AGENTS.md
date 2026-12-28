@@ -20,6 +20,8 @@ cargo build --release --lib --no-default-features   # the optional DLL
 - `src/gamedata.rs`, `src/data/`: car and stage names from numbers in the packet; the car class sets the feel (`effects::tune`).
 - `src/recorder.rs`: saves each stage run as raw packets in `runs/` next to the program.
 - `src/runs.rs`, `src/report.html`: `--runs`. Rust resamples each run by distance; the page (plain JS, no libraries) compares them.
+- `src/live.rs`, `src/live.html`: the live map on localhost:8777. The telemetry thread feeds it; pages get the car over
+  server-sent events and the runs to race from `/stage`.
 - `src/dualsense/`: HID device, output reports, trigger effect encodings.
 - `src/haptics_audio.rs`, `src/synth.rs`: USB fine haptics, played as audio on the controller's channels 3 and 4.
 - `src/setup.rs`: switches on telemetry in the game's `hardware_settings_config.xml`.
@@ -39,6 +41,7 @@ cargo build --release --lib --no-default-features   # the optional DLL
 - **One instance.** The named mutex `dirt-triggers-running` decides who owns the controller and UDP port 20777.
 - **Runs page.** Test it with made-up runs: `cargo run --example fake_runs -- <folder>`, then `dirt-triggers --runs <folder>`
   and open it in a browser. Look at it; the tests only cover the data.
+- **Maps are mirrored if drawn as sent.** In the game's coordinates right is -x when z points up. Draw -x.
 - **Recorder.** A run ends when the stage clock goes back, not when packets stop: the game sends nothing while paused.
 
 ## Conventions

@@ -75,6 +75,8 @@ pub struct Config {
     pub record: bool,
     pub record_rate: u16,
     pub record_keep: u16,
+    pub live: bool,
+    pub live_port: u16,
 }
 
 impl Default for Config {
@@ -138,6 +140,8 @@ impl Config {
             record: true,
             record_rate: 40,
             record_keep: 100,
+            live: true,
+            live_port: 8777,
         };
         match preset {
             Preset::Medium => medium,
@@ -265,6 +269,12 @@ enabled = true
 rate = 40
 ; how many runs to keep; the oldest are deleted
 keep = 100
+
+; Live map of the stage in your browser while you drive: http://localhost:8777
+; Changes here apply the next time the game starts.
+[live]
+enabled = true
+port = 8777
 ";
 
 fn parse_bool(v: &str) -> Option<bool> {
@@ -413,6 +423,8 @@ impl Config {
             "recorder.enabled" => set!(self.record, bv()),
             "recorder.rate" => set!(self.record_rate, u16v()),
             "recorder.keep" => set!(self.record_keep, u16v()),
+            "live.enabled" => set!(self.live, bv()),
+            "live.port" => set!(self.live_port, u16v()),
             _ => false,
         }
     }

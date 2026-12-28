@@ -8,7 +8,7 @@ use crate::controls::{level_leds, Controls, Event};
 use crate::dualsense::device::{self, Device};
 use crate::dualsense::report::{self, parse_input, InputKind, OutputState};
 use crate::effects::{Engine, HapticFrame, Inputs};
-use crate::log;
+use crate::{live, log};
 use crate::recorder::Recorder;
 use crate::telemetry::Telemetry;
 use crate::udp::Receiver;
@@ -121,6 +121,11 @@ fn start() -> Arc<Shared> {
                 *r = Some(Recorder::new(runs_dir(), cfg.record_rate, cfg.record_keep));
             }
         }
+        // Only the standalone app: nothing should listen from inside the game.
+        if cfg.live && APP_MODE.load(Ordering::Relaxed) {
+            let port = cfg.live_port;
+            let _ = std::thread::Builder::new().name("live-map".into()).spawn(move || live::run(port, runs_dir()));
+        }
         let s = shared.clone();
         let (port, fwd) = (cfg.udp_port, cfg.udp_forward_port);
         let _ = std::thread::Builder::new()
@@ -176,7 +181,9 @@ fn telemetry_loop(shared: &Shared, port: u16, forward: u16) {
                     if !STOP.load(Ordering::SeqCst) {
                         if let Some(note) = RECORDER.lock().ok().and_then(|mut r| r.as_mut().and_then(|r| r.packet(rx.last_packet()))) {
                             log::write(&note);
+                            live::run_saved();
                         }
+                        live::feed(rx.last_packet());
                     }
                 }
                 Ok(None) => {}

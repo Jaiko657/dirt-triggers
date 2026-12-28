@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live map</title>
+<style>
+  :root { --bg:#0f1318; --panel:#171d24e0; --line:#2a333d; --text:#eef2f5; --muted:#97a4b0; --road:#4a5561; --driven:#5ab0ff; --you:#ffd23f; --best:#c792ff; --last:#ff9e64; --ahead:#5fd38d; --behind:#ff7b7b; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:15px/1.35 system-ui, "Segoe UI", sans-serif; overflow:hidden; }
+  canvas { display:block; width:100%; height:100%; }
+  #main { position:fixed; inset:0; }
+  #inset { position:fixed; right:12px; bottom:44px; width:min(34vw,340px); height:min(34vh,300px); padding:0; border:1px solid var(--line); border-radius:10px; background:#171d24; overflow:hidden; cursor:pointer; }
+  #inset:hover, #inset:focus-visible { border-color:var(--muted); outline:none; }
+  .panel { position:fixed; background:var(--panel); border-radius:10px; padding:10px 14px; pointer-events:none; }
+  #top { left:12px; top:12px; max-width:calc(100vw - 24px); }
+  #stage { font-weight:600; overflow-wrap:anywhere; }
+  #car, #ref { color:var(--muted); font-size:13px; }
+  #time { font-size:30px; font-weight:650; font-variant-numeric:tabular-nums; line-height:1.15; margin-top:4px; }
+  #gap { font-size:40px; font-weight:750; font-variant-numeric:tabular-nums; line-height:1.1; }
+  #gap small { font-size:15px; font-weight:500; }
+  .ahead { color:var(--ahead); } .behind { color:var(--behind); }
+  #splits { right:12px; top:12px; font-variant-numeric:tabular-nums; }
+  #splits table { border-collapse:collapse; }
+  #splits td { padding:1px 0 1px 14px; text-align:right; white-space:nowrap; } #splits td:first-child { padding-left:0; text-align:left; color:var(--muted); }
+  #splits .todo td { color:var(--muted); }
+  #speed { left:12px; bottom:44px; font-variant-numeric:tabular-nums; }
+  #speed b { font-size:30px; } #speed span { color:var(--muted); }
+  #bar { position:fixed; left:12px; right:12px; bottom:14px; height:16px; }
+  #bar canvas { height:16px; }
+  #wait { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; background:var(--bg); }
+  #wait h1 { font-size:24px; margin:0 0 6px; } #wait p { color:var(--muted); margin:0; max-width:46ch; }
+  .key::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; background:var(--c); }
+  [hidden] { display:none !important; }
+  @media (max-width:640px), (max-height:460px) { #time { font-size:22px; } #gap { font-size:28px; } #splits tr:not(.near) { display:none; } #car, #ref { display:none; } #stage { font-size:13px; } #top { max-width:calc(100vw - 200px); } }
+</style>
+<canvas id="main" aria-label="Map of the stage"></canvas>
+<button id="inset" title="Swap the two maps (M)" aria-label="Swap the two maps"><canvas></canvas></button>
+<div class="panel" id="top"><div id="stage"></div><div id="car"></div><div id="time">0:00.0</div><div id="gap"></div><div id="ref"></div></div>
+<div class="panel" id="splits" hidden><table></table></div>
+<div class="panel" id="speed"><b id="kmh">0</b> <span>km/h</span> &nbsp; <b id="gear">N</b></div>
+<div id="bar"><canvas></canvas></div>
+<div id="wait"><div><h1 id="waith">Connecting</h1><p id="waitp"></p></div></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const css = Object.fromEntries(['bg', 'road', 'driven', 'you', 'best', 'last', 'text', 'muted', 'line'].map(n => [n, getComputedStyle(document.documentElement).getPropertyValue('--' + n).trim()]));
+const clock = (t, n = 1) => { const u = 10 ** n, k = Math.floor(t * u + 1e-6); return Math.floor(k / u / 60) + ':' + (k / u % 60).toFixed(n).padStart(n + 3, '0'); };
+const signed = d => (d < 0 ? '\u2212' : '+') + Math.abs(d).toFixed(1);
+const lerp = (a, b, k) => a + (b - a) * k;
+
+let cur = null, prev = null, curAt = 0;    // the last two samples from the game
+let stage = null, asked = '', trail = [];
+let mainIsClose = localStorage.getItem('close') === '1', zoom = +localStorage.getItem('zoom') || 1, turn = null;
+
+// The game's x grows to the left when z points up, so maps are drawn with -x, and -z because screens grow down.
+const line = r => { const p = new Path2D(); for (let i = 0; i < r.length; i++) p[i ? 'lineTo' : 'moveTo'](-r[i][0], -r[i][1]); return p; };
+
+async function askStage() {
+  const key = cur.run + '/' + cur.saved;
+  if (asked === key) return;
+  asked = key;
+  try {
+    const s = await (await fetch('stage')).json();
+    if (asked !== key) return;
+    if (s.run !== cur.run) { asked = ''; return; }
+    for (const r of [s.best, s.last]) if (r) { r.pts = r.x.map((x, i) => [x, r.z[i]]); }
+    // The map is the run that got furthest.
+    const m = [s.best, s.last].filter(Boolean).sort((a, b) => b.dist - a.dist)[0];
+    s.route = m ? m.pts : null;
+    s.path = m ? line(m.pts) : null;
+    stage = s;
+    trail = s.trail;
+    drawPanels();
+  } catch { setTimeout(() => { if (asked === key) asked = ''; }, 1000); }
+}
+
+// Seconds the run needed to reach metre d; null beyond where it got.
+const timeAt = (r, d) => { const i = d / r.step, k = Math.floor(i); return i < 0 || k >= r.t.length - 1 ? null : lerp(r.t[k], r.t[k + 1], i - k); };
+function rowAt(r, t) {
+  let lo = 0, hi = r.t.length - 1;
+  if (t >= r.t[hi]) return hi;
+  if (t <= r.t[0]) return 0;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (r.t[m] <= t) lo = m; else hi = m; }
+  return lo + (t - r.t[lo]) / Math.max(1e-3, r.t[hi] - r.t[lo]);
+}
+const posAt = (r, i) => { const k = Math.min(Math.floor(i), r.pts.length - 2); return [lerp(r.pts[k][0], r.pts[k + 1][0], i - k), lerp(r.pts[k][1], r.pts[k + 1][1], i - k)]; };
+// At the finish the game stops its clock or goes silent.
+const finished = () => cur.len > 0 && cur.d >= cur.len - 5 && (!cur.on || performance.now() - curAt > 300);
+
+const source = new EventSource('events');
+source.onmessage = e => {
+  const s = JSON.parse(e.data);
+  if (cur && s.run !== cur.run) { prev = null; trail = []; stage = null; turn = null; }
+  else if (cur && s.lap !== cur.lap) prev = cur;
+  if (!cur || s.lap !== cur.lap || s.run !== cur.run) curAt = performance.now();
+  cur = s;
+  const end = trail[trail.length - 1];
+  if (!end || Math.hypot(s.x - end[0], s.z - end[1]) > 4) trail.push([s.x, s.z]);
+  askStage();
+  drawPanels();
+};
+source.onerror = () => { cur = prev = stage = null; asked = ''; trail = []; waiting('The game is not running', 'Start DiRT Rally 2.0 from Steam. This page connects by itself.'); };
+
+function waiting(title, text) { $('wait').hidden = !title; if (title) { $('waith').textContent = title; $('waitp').textContent = text; } }
+
+function drawPanels() {
+  if (!cur) return;
+  if (!(cur.len > 0)) return waiting('Waiting for a stage', 'The map appears when you are at the start line.');
+  waiting('');
+  const b = stage && stage.best;
+  $('stage').textContent = stage ? stage.track : '';
+  $('car').textContent = stage ? stage.car : '';
+  $('time').textContent = clock(cur.lap) + (finished() ? ' finish' : !cur.on ? ' paused' : '');
+  const t = b && cur.lap > 0 ? (finished() && b.fin ? b.time : timeAt(b, cur.d)) : null;
+  const gap = t == null ? null : cur.lap - t;
+  $('gap').innerHTML = gap == null ? '' : `${signed(gap)} <small>${gap < 0 ? 'ahead' : 'behind'}</small>`;
+  $('gap').className = gap == null ? '' : gap < 0 ? 'ahead' : 'behind';
+  const key = (color, text) => { const e = document.createElement('div'); e.className = 'key'; e.style.setProperty('--c', color); e.textContent = text; return e; };
+  const about = r => (r.fin ? clock(r.time) : (r.dist / 1000).toFixed(1) + ' km, not finished') + ', ' + r.car;
+  if ($('ref')._for !== stage) {
+    $('ref')._for = stage;
+    $('ref').replaceChildren(...(!stage ? [] : !b ? ['First run here: the map draws itself as you drive'] : [key(css.best, (b.fin ? 'Best ' : 'Furthest ') + about(b)), ...(stage.last ? [key(css.last, 'Last ' + about(stage.last))] : [])]));
+  }
+  $('kmh').textContent = cur.v;
+  $('gear').textContent = cur.g < 0 ? 'R' : cur.g < 1 ? 'N' : cur.g;
+  // One row per split: this run's time, and the gap to the best run there.
+  const ref = b ? b.sp : [], n = Math.max(ref.length, cur.sp.length), rows = [];
+  for (let i = 0; i < n; i++) rows.push(['S' + (i + 1), cur.sp[i] && cur.sp[i][0], ref[i] && ref[i][0]]);
+  if (b && b.fin || finished()) rows.push(['Finish', finished() ? cur.lap : null, b && b.fin ? b.time : null]);
+  const next = rows.findIndex(r => r[1] == null), at = next < 0 ? rows.length - 1 : next;
+  $('splits').hidden = !rows.length;
+  const html = rows.map(([name, mine, best], i) => {
+    const d = mine != null && best != null ? mine - best : null;
+    return `<tr class="${mine == null ? 'todo' : ''} ${Math.abs(i - at) <= 1 ? 'near' : ''}"><td>${name}</td><td>${clock(mine ?? best)}</td><td class="${d == null ? '' : d < 0 ? 'ahead' : 'behind'}">${d == null ? '' : signed(d)}</td></tr>`;
+  }).join('');
+  const table = $('splits').firstElementChild;
+  if (table._html !== html) { table._html = html; table.innerHTML = html; }
+}
+
+function fit(c) {
+  const w = c.clientWidth, h = c.clientHeight, r = devicePixelRatio || 1;
+  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  const g = c.getContext('2d');
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.lineCap = g.lineJoin = 'round';
+  return [g, w, h];
+}
+function dot(g, p, r, color) { g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fillStyle = color; g.fill(); g.lineWidth = 2; g.strokeStyle = css.bg; g.stroke(); }
+
+// Strokes the road and what has been driven. `k` is pixels per metre; `to` places a game point on the canvas.
+function road(g, place, k, wide, thin) {
+  g.save();
+  place(g);
+  if (stage && stage.path) { g.lineWidth = wide / k; g.strokeStyle = css.road; g.stroke(stage.path); }
+  if (trail.length > 1) { g.lineWidth = thin / k; g.strokeStyle = css.driven; g.stroke(line(trail)); }
+  g.restore();
+}
+
+function drawWhole(c, me, ghosts, small) {
+  const [g, w, h] = fit(c), pts = (stage && stage.route || []).concat(trail, [me.p]);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, z] of pts) { x0 = Math.min(x0, -x); x1 = Math.max(x1, -x); y0 = Math.min(y0, -z); y1 = Math.max(y1, -z); }
+  const wide = !small && w > 640, m = small ? 14 : 28;
+  // Keep clear of the panels: go beside or below each of them, whichever leaves the bigger map.
+  const top_ = $('top'), inset = $('inset'), W = Math.max(200, x1 - x0), H = Math.max(200, y1 - y0);
+  let k = 0, left = m, right = m, top = m, bottom = m;
+  for (const [l, t] of small ? [[m, m]] : [[top_.offsetWidth + 40, m], [m, top_.offsetHeight + 40]])
+    for (const [r, b] of small ? [[m, m]] : [[inset.offsetWidth + 40, 60], [wide ? $('splits').offsetWidth + 40 : m, inset.offsetHeight + 70]]) {
+      const s = Math.min((w - l - r) / W, (h - t - b) / H);
+      if (s > k) [k, left, right, top, bottom] = [s, l, r, t, b];
+    }
+  k = Math.max(k, 1e-4);
+  const ox = left + (w - left - right - (x1 - x0) * k) / 2 - x0 * k, oy = top + (h - top - bottom - (y1 - y0) * k) / 2 - y0 * k;
+  const to = p => [ox - p[0] * k, oy - p[1] * k];
+  road(g, g => { g.translate(ox, oy); g.scale(k, k); }, k, small ? 3 : 5, small ? 2 : 3);
+  const b = stage && stage.best;
+  if (b) {
+    b.sp.forEach(([, d], i) => {
+      const p = to(posAt(b, d / b.step));
+      g.beginPath(); g.arc(p[0], p[1], small ? 2.5 : 5, 0, 7); g.fillStyle = css.bg; g.fill(); g.lineWidth = 1.5; g.strokeStyle = css.text; g.stroke();
+      if (!small) { g.fillStyle = css.muted; g.font = '12px system-ui, "Segoe UI", sans-serif'; g.fillText('S' + (i + 1), p[0] + 9, p[1] - 7); }
+    });
+    if (b.fin) { const p = to(b.pts[b.pts.length - 1]); g.fillStyle = css.text; g.fillRect(p[0] - 5, p[1] - 5, 10, 10); }
+  }
+  for (const x of ghosts) dot(g, to(x.p), small ? 5 : 7, x.color);
+  dot(g, to(me.p), small ? 6 : 9, css.you);
+}
+
+function drawClose(c, me, ghosts, small) {
+  const [g, w, h] = fit(c), k = Math.min(w, h) / (small ? 260 : 380) * zoom, cx = w / 2, cy = h * 0.68;
+  // Turned so the car always points up.
+  const a = Math.atan2(-me.hx, me.hz);
+  turn = turn == null ? a : turn + Math.atan2(Math.sin(a - turn), Math.cos(a - turn)) * 0.15;
+  const s = Math.sin(-turn), q = Math.cos(-turn);
+  const to = p => { const x = me.p[0] - p[0], y = me.p[1] - p[1]; return [cx + (x * q - y * s) * k, cy + (x * s + y * q) * k]; };
+  road(g, g => { g.translate(cx, cy); g.scale(k, k); g.rotate(-turn); g.translate(me.p[0], me.p[1]); }, k, Math.max(8, 9 * k), 3);
+  const b = stage && stage.best;
+  if (b) b.sp.forEach(([, d], i) => { const p = to(posAt(b, d / b.step)); g.fillStyle = css.text; g.font = '600 13px system-ui, "Segoe UI", sans-serif'; g.beginPath(); g.arc(p[0], p[1], 4, 0, 7); g.fill(); g.fillText('S' + (i + 1), p[0] + 5 * k + 8, p[1] + 4); });
+  for (const x of ghosts) dot(g, to(x.p), small ? 6 : 9, x.color);
+  g.save(); g.translate(cx, cy); g.rotate(a - turn); const r = small ? 9 : 14;
+  g.beginPath(); g.moveTo(0, -r * 1.25); g.lineTo(r * 0.85, r); g.lineTo(0, r * 0.55); g.lineTo(-r * 0.85, r); g.closePath();
+  g.fillStyle = css.you; g.fill(); g.lineWidth = 2; g.strokeStyle = css.bg; g.stroke(); g.restore();
+}
+
+function drawBar(me, ghosts) {
+  const [g, w] = fit($('bar').firstElementChild), X = d => 8 + (w - 16) * Math.max(0, Math.min(1, d / cur.len));
+  g.lineWidth = 4; g.strokeStyle = css.road; g.beginPath(); g.moveTo(X(0), 8); g.lineTo(X(cur.len), 8); g.stroke();
+  g.strokeStyle = css.driven; g.beginPath(); g.moveTo(X(0), 8); g.lineTo(X(me.d), 8); g.stroke();
+  if (stage && stage.best) for (const [, d] of stage.best.sp) { g.fillStyle = css.text; g.fillRect(X(d) - 1, 2, 2, 12); }
+  for (const x of ghosts) dot(g, [X(x.d), 8], 5, x.color);
+  dot(g, [X(me.d), 8], 6, css.you);
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!cur || !(cur.len > 0)) return;
+  // Samples arrive about 30 times a second: draw between the last two so that the car glides.
+  const p = prev && Math.hypot(cur.x - prev.x, cur.z - prev.z) < 60 ? prev : cur;
+  const k = Math.min(1, (now - curAt) / Math.max(15, Math.min(100, (cur.lap - p.lap) * 1000)));
+  const me = { p: [lerp(p.x, cur.x, k), lerp(p.z, cur.z, k)], d: lerp(p.d, cur.d, k), hx: lerp(p.hx, cur.hx, k), hz: lerp(p.hz, cur.hz, k) };
+  const lap = lerp(p.lap, cur.lap, k), ghosts = [];
+  if (stage) for (const [r, color] of [[stage.last, css.last], [stage.best, css.best]]) if (r) { const i = rowAt(r, lap); ghosts.push({ p: posAt(r, i), d: i * r.step, color }); }
+  const [close, whole] = mainIsClose ? [$('main'), $('inset').firstElementChild] : [$('inset').firstElementChild, $('main')];
+  drawWhole(whole, me, ghosts, mainIsClose);
+  drawClose(close, me, ghosts, !mainIsClose);
+  drawBar(me, ghosts);
+}
+requestAnimationFrame(frame);
+
+const swap = () => { mainIsClose = !mainIsClose; localStorage.setItem('close', mainIsClose ? '1' : '0'); };
+$('inset').addEventListener('click', swap);
+addEventListener('keydown', e => { if (e.key === 'm' || e.key === 'M') swap(); });
+addEventListener('wheel', e => { zoom = Math.max(0.3, Math.min(4, zoom * Math.exp(-e.deltaY / 600))); localStorage.setItem('zoom', zoom); }, { passive: true });
+</script>
+</html>

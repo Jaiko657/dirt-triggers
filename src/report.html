@@ -343,7 +343,8 @@ function drawMap() {
   for (let i = 0; i < a.x.length; i++) { x0 = Math.min(x0, a.x[i]); x1 = Math.max(x1, a.x[i]); z0 = Math.min(z0, a.z[i]); z1 = Math.max(z1, a.z[i]); }
   const m = 26, k = Math.min((w - 2 * m) / Math.max(1, x1 - x0), (h - 2 * m) / Math.max(1, z1 - z0));
   const ox = (w - (x1 - x0) * k) / 2, oz = (h - (z1 - z0) * k) / 2;
-  const P = i => [ox + (a.x[i] - x0) * k, h - oz - (a.z[i] - z0) * k];
+  // Right is -x in the game.
+  const P = i => [ox + (x1 - a.x[i]) * k, h - oz - (a.z[i] - z0) * k];
   const span = Math.max(2, Math.round(40 / a.step));
   let vmin = Infinity, vmax = -Infinity;
   for (const v of a.v) { vmin = Math.min(vmin, v); vmax = Math.max(vmax, v); }

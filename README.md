@@ -62,6 +62,18 @@ and is expected. Do not run DS4Windows or DSX at the same time.
 Tap the **mute button** to step through 100%, 60%, 30% and off. For more, edit `dr2_dualsense.ini` next to the program;
 changes apply immediately.
 
+## Live map
+
+While the game runs, open **http://localhost:8777** in a browser on the same PC. The page shows:
+
+- the whole stage from above with your car on it, and a close-up that turns with the car
+- your best run on the stage as a ghost, your last run as a second one, and the gap in seconds
+- every split, against your best
+
+Click the small map (or press M) to swap the two, and scroll to zoom the close-up. The map comes from your own saved
+runs, so on a stage you have not driven it draws itself as you go. Leave the page open: it connects again by itself the
+next time you play. Only this PC can open it. The port, or switching it off, is under `[live]` in the settings file.
+
 ## Your runs
 
 Every stage run of 10 seconds or more is saved in the `runs` folder next to the program (the newest 100 are kept).
@@ -115,7 +127,7 @@ unknown, so the app above is the default. Build with `cargo build --release --li
 - Suspension speed was read in the wrong unit (mm/s as m/s), which held rumble at maximum for most of a stage.
 - Crashes are detected from sudden deceleration, and hits, slides and shifts are no longer muted off the throttle.
 - New: standalone app, fine haptics, speed-sensitive brake, gear kick, handbrake scrub, tests on real recordings.
-- New: gear lights, strength that follows the car, and the run recorder with its page.
+- New: gear lights, strength that follows the car, the run recorder with its page, and the live map.
 
 ## Status
 

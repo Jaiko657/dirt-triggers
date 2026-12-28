@@ -5,6 +5,7 @@ pub mod effects;
 pub mod gamedata;
 #[cfg(feature = "app")]
 pub mod haptics_audio;
+pub mod live;
 pub mod log;
 pub mod recorder;
 pub mod runs;
