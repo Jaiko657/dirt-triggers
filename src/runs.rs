@@ -22,8 +22,18 @@ const F_MAX_RPM: usize = 63;
 const F_IDLE_RPM: usize = 64;
 const F_MAX_GEARS: usize = 65;
 
+/// Where a run comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Source {
+    #[default]
+    Recorded,
+    /// The game's own ghost. Unless `timed`, only its path and its stage time are right.
+    Ghost { timed: bool },
+}
+
 #[derive(Debug, Default)]
 pub struct Run {
+    pub source: Source,
     pub id: String,
     pub car: String,
     pub class: String,

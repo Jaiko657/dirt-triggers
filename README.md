@@ -82,6 +82,13 @@ stage it could not make. New Zealand, Australia, Poland, Argentina, Spain and th
 have maps. The files of the other countries appear to be encrypted, so they are left alone, and rallycross is not supported
 yet. A stage without a map draws itself as you drive.
 
+For those stages the `maps` folder can also hold drawn maps, traced from pictures: `drawn.tsv` lists them (length, z of the
+start, file, number of the road in it) and `drawn-*.json` has the roads. The page moves the road to fit where the car has
+been, and uses your own line instead once you have finished the stage. None come with the program.
+
+If `runs/ghosts.tsv` has ghosts copied out of the game (the format is in `src/ghosts.rs`), Explore lists them next to your
+runs, and the live map races the newest one of the class you drive when it is faster than your best recorded run.
+
 ### Explore
 
 In the menus, or when you pause and press **E**, the page turns into a place to look around:

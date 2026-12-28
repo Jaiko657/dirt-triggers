@@ -5,10 +5,12 @@ const COUNTRY = { AR: 'Argentina', AU: 'Australia', DE: 'Germany', ES: 'Spain', 
 const groupOf = name => { const p = name.split(', '); return p.length < 2 ? 'Other' : p[0] === 'RX' ? COUNTRY.RX : (COUNTRY[p[0]] || p[0]) + (p.length > 2 ? ', ' + p[1] : ''); };
 const shortName = name => { const p = name.split(', '); return p[p.length - 1]; };
 const when = id => { const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/.exec(id); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : id; };
+const day = d => { const [y, m, n] = d.split('-').map(Number); return y ? new Date(y, m - 1, n).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : d; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children.filter(c => c != null)); return e; };
 
 const explore = {
   open: false, list: null, stage: null, world: null, base: null,
+  shape: null,                        // a finished run to take the road from, if neither of these two is
   run: null, other: null,             // the run being looked at, and the one it is compared with
   at: 0, view: null, color: 'plain', // metres along the stage, map position, map colours
   drafts: {},                         // note text not saved yet, by note id
@@ -64,16 +66,16 @@ async function choose(s, keep) {
   saveEditor();
   X.stage = s;
   X.playing = false;
-  if (!keep) { X.run = X.other = null; X.at = X.clock = 0; }
+  if (!keep) { X.run = X.other = X.shape = null; X.at = X.clock = 0; }
   const turn = ++X.asked, runs = runsOf(s.name);
   // Look at the newest run, against the best one.
-  const newest = [...runs].sort((a, b) => a.id < b.id ? 1 : -1)[0], best = runs[0];
+  const newest = runs.filter(r => !r.ghost).sort((a, b) => a.id < b.id ? 1 : -1)[0] || runs[0], best = runs.find(r => !r.rough), whole = runs.find(r => r.fin);
   side();
   const load = id => id ? getRun(id).catch(() => null) : null;
-  const [w, run, other] = await Promise.all([s.map ? world(s.map.place) : null, keep ? X.run : load(newest && newest.id), keep ? X.other : load(best && best !== newest ? best.id : null)]);
+  const [w, run, other, shape] = await Promise.all([s.map ? world(s.map.place) : null, keep ? X.run : load(newest && newest.id), keep ? X.other : load(best && best !== newest && !newest.rough ? best.id : null), load(whole && whole.id)]);
   if (turn !== X.asked) return;
   X.world = w;
-  X.run = run; X.other = other;
+  X.run = run; X.other = other; X.shape = shape;
   setBase();
   fitView();
   side();
@@ -81,9 +83,17 @@ async function choose(s, keep) {
 
 // What distances along the stage are measured on: the game's road, or the run that got furthest.
 function setBase() {
-  const s = X.stage, r = X.world && s.map ? X.world.routes[s.map.route] : null;
-  const far = [X.run, X.other].filter(Boolean).sort((a, b) => b.dist - a.dist)[0];
-  X.base = r ? { d: r.sd, pts: r.pts, path: r.path, sp: r.sp, len: r.len }
+  const s = X.stage, far = [X.run, X.other, X.shape].filter(Boolean).sort((a, b) => b.dist - a.dist)[0];
+  let r = X.world && s.map ? X.world.routes[s.map.route] : null;
+  if (r && X.world.drawn) {
+    // Traced from a picture: only for as long as nobody has reached the finish.
+    if (far && far.fin) r = null;
+    else {
+      r = drawnRoad(r);
+      if (far) { startAt(r, far.pts[0]); for (let i = 40; i < far.pts.length + 40; i += 40) { const n = Math.min(i, far.pts.length); align(r, far.pts.slice(Math.max(0, n - 100), n), (n - 1) * far.step); } r.sp = far.sp.map(p => p[1]); }
+    }
+  }
+  X.base = r ? { drawn: r.drawn, d: r.sd, pts: r.pts, path: r.path, sp: r.sp, len: r.len }
     : far ? { d: far.pts.map((_, i) => i * far.step), pts: far.pts, path: far.path, sp: far.sp.map(p => p[1]), len: s.len } : null;
 }
 function fitView() {
@@ -141,21 +151,23 @@ function listSide() {
   return [el('h2', { textContent: 'Stages' }), find, all];
 }
 function stageSide() {
-  const s = X.stage, runs = runsOf(s.name), best = runs[0] && runs[0].fin ? runs[0] : null, id = r => r && r.id;
+  const s = X.stage, runs = runsOf(s.name), best = runs.find(r => r.fin && !r.rough), first = runs[0], id = r => r && r.id;
   const mine = notes.filter(n => n.stage === s.name), spots = mine.filter(n => !n.run).sort((a, b) => a.d - b.d);
-  const back = el('button', { className: 'link', textContent: '\u2039 All stages', onclick: () => { saveEditor(); X.stage = null; X.world = X.base = X.run = X.other = null; X.asked++; X.playing = false; side(); } });
+  const back = el('button', { className: 'link', textContent: '\u2039 All stages', onclick: () => { saveEditor(); X.stage = null; X.world = X.base = X.run = X.other = X.shape = null; X.asked++; X.playing = false; side(); } });
   const out = [back, el('h2', { textContent: shortName(s.name) }), el('p', { className: 'muted', textContent: groupOf(s.name) + ', ' + (s.len / 1000).toFixed(1) + ' km' + (runs.length ? '' : '. You have not driven it yet.') })];
+  if (X.base && X.base.drawn) out.push(el('p', { className: 'muted', textContent: 'This map is traced from a picture, so it is only roughly right. Finish the stage once and your own line takes its place.' }));
   if (!s.map && !runs.length) out.push(el('p', { className: 'muted', textContent: 'No map of this stage yet. Drive it once and it appears here.' }));
   if (runs.length) out.push(el('h3', { textContent: 'Runs' }), ...runs.map(r => {
-    const gap = best && r.fin && r !== best ? signed(r.time - best.time) : '', noted = mine.some(n => n.run === r.id);
-    const pick = async () => { saveEditor(); const run = await getRun(r.id).catch(() => null); if (!run || X.stage !== s) return; X.run = run; if (id(X.other) === r.id) X.other = null; if (!X.other && best && best.id !== r.id) X.other = await getRun(best.id).catch(() => null); setBase(); X.clock = timeAt(run, X.at) || 0; side(); };
+    const gap = r.fin && r !== first ? signed(r.time - first.time) : '', noted = mine.some(n => n.run === r.id);
+    const pick = async () => { saveEditor(); const run = await getRun(r.id).catch(() => null); if (!run || X.stage !== s) return; X.run = run; if (id(X.other) === r.id || r.rough) X.other = null; if (!X.other && !r.rough && best && best.id !== r.id) X.other = await getRun(best.id).catch(() => null); setBase(); X.clock = timeAt(run, X.at) || 0; side(); };
     const versus = async () => { const o = id(X.other) === r.id ? null : await getRun(r.id).catch(() => null); if (X.stage === s) { X.other = o; setBase(); side(); } };
     return el('div', { className: 'run' + (id(X.run) === r.id ? ' on' : '') },
       el('button', { className: 'row', onclick: pick, ariaPressed: String(id(X.run) === r.id) },
         el('span', {}, el('b', { textContent: r.fin ? clock(r.time) : (r.dist / 1000).toFixed(1) + ' km' }), ' ', el('small', { textContent: r.fin ? gap || 'best' : 'not finished' })),
-        el('small', { textContent: when(r.id) + ', ' + r.car + (noted ? ', has a note' : '') })),
-      id(X.run) === r.id ? null : el('button', { className: 'versus' + (id(X.other) === r.id ? ' on' : ''), title: 'Compare with this run', ariaPressed: String(id(X.other) === r.id), textContent: 'vs', onclick: versus }));
+        el('small', { textContent: (r.ghost ? 'In-game ghost, ' + day(r.date) : when(r.id)) + ', ' + r.car + (noted ? ', has a note' : '') })),
+      id(X.run) === r.id || r.rough || X.run && X.run.rough ? null : el('button', { className: 'versus' + (id(X.other) === r.id ? ' on' : ''), title: 'Compare with this run', ariaPressed: String(id(X.other) === r.id), textContent: 'vs', onclick: versus }));
   }));
+  if (X.run && X.run.ghost) out.push(el('p', { className: 'muted', textContent: X.run.rough ? 'This ghost from the game has the right path and stage time, but its times along the way are not reliable, so it cannot be replayed or compared.' : 'A ghost from the game has the path and the times, but no speed, gears or pedals.' }));
   if (X.run) {
     const n = mine.find(n => n.run === X.run.id);
     out.push(el('h3', { textContent: 'Note on this run' }), noteBox({ id: n ? n.id : 'run-' + X.run.id, stage: s.name, run: X.run.id, d: '', x: '', z: '', text: n ? n.text : '' }, 'What went well, what to try next'));
@@ -224,7 +236,7 @@ function lookAt(d) {
   redraw();
 }
 function play() {
-  if (!X.run) return;
+  if (!X.run || X.run.rough) return;
   X.playing = !X.playing;
   if (X.playing && X.clock >= X.run.t[X.run.t.length - 1] - 0.1) X.clock = 0;
   X.last = performance.now();
@@ -232,17 +244,19 @@ function play() {
 }
 function readout() {
   const r = X.run, o = X.other, i = r ? X.at / r.step : 0, there = r && i <= r.t.length - 1;
-  $('xplay').disabled = !r;
+  $('xplay').disabled = !r || r.rough;
   $('xplay').textContent = X.playing ? 'Pause' : 'Play';
   const color = $('xcolor');
   color.disabled = !r;
+  color.options[1].disabled = r && r.ghost;
   color.options[2].disabled = !o;
   $('xkey').hidden = !r || X.color === 'plain';
   if (!X.base) { $('xread').textContent = X.stage ? '' : 'Pick a stage'; return; }
   const parts = [(X.at / 1000).toFixed(2) + ' km'];
   if (there) {
     const k = Math.round(i), t = X.playing ? X.clock : timeAt(r, X.at) ?? r.t[k], g = r.g[k];
-    parts.push(clock(t), r.v[k] + ' km/h', g < 0 ? 'reverse' : g < 1 ? 'neutral' : 'gear ' + g);
+    if (!r.rough) parts.push(clock(t));
+    if (!r.ghost) parts.push(r.v[k] + ' km/h', g < 0 ? 'reverse' : g < 1 ? 'neutral' : 'gear ' + g);
     const u = o && timeAt(o, X.at);
     if (u != null) { const gap = (timeAt(r, X.at) ?? r.t[k]) - u; parts.push(Math.abs(gap).toFixed(1) + ' s ' + (gap < 0 ? 'ahead' : 'behind')); }
   }
@@ -260,7 +274,8 @@ function pieces() {
   const list = {}, top = Math.max(60, ...r.v), n = Math.round(50 / r.step);
   for (let i = 1; i < r.pts.length; i++) {
     let c;
-    if (X.color === 'speed') c = SPEEDS[Math.min(5, Math.floor(r.v[i] / top * 6))];
+    if (r.ghost && X.color === 'speed') c = css.muted;
+    else if (X.color === 'speed') c = SPEEDS[Math.min(5, Math.floor(r.v[i] / top * 6))];
     else {
       const a = Math.max(0, i - n), b = Math.min(r.t.length - 1, i + n);
       if (!o || b >= o.t.length) c = css.muted;
@@ -279,14 +294,14 @@ function drawMap() {
   const ox = w / 2 - v.x * v.k, oy = h / 2 - v.y * v.k, k = v.k, to = p => [ox - p[0] * k, oy - p[1] * k];
   const box = [v.x - w / 2 / k, v.x + w / 2 / k, v.y - h / 2 / k, v.y + h / 2 / k];
   g.save(); g.translate(ox, oy); g.scale(k, k);
-  if (X.world) land(g, X.world, k, box, X.stage.map.route);
+  if (X.world && !X.world.drawn) land(g, X.world, k, box, X.stage.map.route);
   g.lineWidth = Math.max(5 / k, 6); g.strokeStyle = css.road; g.stroke(X.base.path);
   if (X.other) { g.lineWidth = 1.5 / k; g.strokeStyle = css.best; g.stroke(X.other.path); }
   if (X.run && X.color === 'plain') { g.lineWidth = 2.5 / k; g.strokeStyle = css.you; g.stroke(X.run.path); }
   if (X.run && X.color !== 'plain') for (const [c, p] of Object.entries(pieces())) { g.lineWidth = 4 / k; g.strokeStyle = c; g.stroke(p); }
   g.restore();
   marks(g, to, X.base.sp.map(place), place(0), X.base.len ? place(X.base.len) : null, false);
-  for (const n of notes) if (n.stage === X.stage.name && !n.run) pin(g, to([+n.x, +n.z]), k > 0.35 ? n.text : '', X.editing && X.editing.id === n.id);
+  for (const n of notes) if (n.stage === X.stage.name && !n.run) pin(g, to(place(+n.d)), k > 0.35 ? n.text : '', X.editing && X.editing.id === n.id);
   if (X.other && X.run) dot(g, to(posAt(X.other, rowAt(X.other, X.clock))), 6, css.best);
   dot(g, to(X.playing && X.run ? posAt(X.run, rowAt(X.run, X.clock)) : place(X.at)), 8, css.you);
 }
@@ -303,6 +318,7 @@ function drawChart() {
     g.textAlign = 'right';
     for (let v = 0; v <= top; v += top > 130 ? 100 : 50) { g.strokeStyle = css.line; g.lineWidth = 1; g.beginPath(); g.moveTo(L, y(v)); g.lineTo(w - R, y(v)); g.stroke(); g.fillText(v, L - 6, y(v)); }
     const draw = (run, color, width) => { g.beginPath(); run.v.forEach((v, i) => g[i ? 'lineTo' : 'moveTo'](x(i * run.step), y(v))); g.strokeStyle = color; g.lineWidth = width; g.stroke(); };
+    if (r.ghost) { g.textAlign = 'center'; g.fillText('No speeds in this ghost', L + (w - L - R) / 2, 14); g.textAlign = 'right'; }
     if (o) draw(o, css.best, 1);
     draw(r, css.you, 1.5);
     if (o) {
@@ -355,7 +371,7 @@ canvas.addEventListener('pointerup', e => {
   grab = null;
   if (!click || !X.view || !X.base) return;
   const v = X.view, w = canvas.clientWidth, h = canvas.clientHeight, p = [-(v.x + (e.offsetX - w / 2) / v.k), -(v.y + (e.offsetY - h / 2) / v.k)];
-  const n = notes.find(n => n.stage === X.stage.name && !n.run && Math.hypot(+n.x - p[0], +n.z - p[1]) * v.k < 14);
+  const n = notes.find(n => { const q = place(+n.d); return n.stage === X.stage.name && !n.run && Math.hypot(q[0] - p[0], q[1] - p[1]) * v.k < 14; });
   if (n) { go(+n.d); return edit(n); }
   const [far, d] = nearest(p);
   if (far * v.k < 40) { X.playing = false; go(d); }

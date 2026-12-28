@@ -7,6 +7,7 @@ pub mod gamedata;
 pub mod haptics_audio;
 pub mod live;
 pub mod log;
+pub mod ghosts;
 pub mod maps;
 pub mod nefs;
 pub mod notes;

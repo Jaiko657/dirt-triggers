@@ -3,6 +3,10 @@
 //!
 //! Each location archive becomes one JSON file in the `maps` folder, for the page to draw.
 //! `index.tsv` says which file has which stage. The game's files are only read.
+//!
+//! Stages the game's files give no map for can have a drawn one: `drawn.tsv` lists them like
+//! `index.tsv`, and their files are marked `"drawn":true`. Those have the shape of the road and
+//! nothing else, and the page lines them up with the car.
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs;
@@ -32,10 +36,14 @@ pub struct Entry {
 }
 
 static INDEX: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static DRAWN: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
-/// The map of the stage with this length and start.
+/// The map of the stage with this length and start, a drawn one if there is no other.
 pub fn find(length: f32, start_z: f32) -> Option<Entry> {
-    let index = INDEX.lock().ok()?;
+    [&INDEX, &DRAWN].into_iter().find_map(|i| closest(&i.lock().ok()?, length, start_z))
+}
+
+fn closest(index: &[Entry], length: f32, start_z: f32) -> Option<Entry> {
     index
         .iter()
         .filter(|e| (e.length - length).abs() < 0.05 && (e.start_z - start_z).abs() < 60.0)
@@ -44,24 +52,30 @@ pub fn find(length: f32, start_z: f32) -> Option<Entry> {
 }
 
 pub fn all() -> Vec<Entry> {
-    INDEX.lock().map(|i| i.clone()).unwrap_or_default()
+    [&INDEX, &DRAWN].into_iter().flat_map(|i| i.lock().map(|i| i.clone()).unwrap_or_default()).collect()
 }
 
-/// Loads the index. True if every map has been made.
+fn entries<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Entry> {
+    lines
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            Some(Entry { length: f.next()?.parse().ok()?, start_z: f.next()?.parse().ok()?, place: f.next()?.into(), route: f.next()?.parse().ok()? })
+        })
+        .collect()
+}
+
+/// Loads the lists of maps. True if every map has been made from the game's files.
 pub fn load(dir: &Path) -> bool {
+    if let Ok(mut d) = DRAWN.lock() {
+        *d = entries(fs::read_to_string(dir.join("drawn.tsv")).unwrap_or_default().lines());
+    }
     let text = fs::read_to_string(dir.join("index.tsv")).unwrap_or_default();
     let mut lines = text.lines();
     if lines.next() != Some(EDITION) || lines.next_back() != Some(DONE) {
         return false;
     }
-    let entries = lines
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            Some(Entry { length: f.next()?.parse().ok()?, start_z: f.next()?.parse().ok()?, place: f.next()?.into(), route: f.next()?.parse().ok()? })
-        })
-        .collect();
     if let Ok(mut i) = INDEX.lock() {
-        *i = entries;
+        *i = entries(lines);
     }
     true
 }
@@ -293,11 +307,16 @@ mod tests {
         fs::write(game.join("locations/nz.nefs"), archive("route_0", &[("progress_track.xml", progress), ("ai_track.xml", ai), ("trees.bin", woods), ("landscape.heightfield", land)])).unwrap();
         fs::write(game.join("locations/broken.nefs"), b"nonsense").unwrap();
         let dir = game.join("maps");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("drawn.tsv"), "1000\t100\tdrawn-nz\t4\n1500\t100\tdrawn-nz\t5\nnonsense\n").unwrap();
         assert!(!load(&dir));
+        assert_eq!(find(1000.0, 99.0).unwrap().place, "drawn-nz");
         build(&game, &dir, &|_| {}).unwrap();
         assert!(load(&dir));
         let found = find(1000.0, 99.0).unwrap();
         assert_eq!((found.place.as_str(), found.route), ("nz", 0));
+        // Drawn maps stay, for the stages the game's files have none for.
+        assert_eq!(find(1500.0, 99.0).unwrap().route, 5);
         assert!(find(1000.0, 900.0).is_none() && find(1001.0, 99.0).is_none());
         let j = fs::read_to_string(dir.join("nz.json")).unwrap();
         assert!(j.contains("\"len\":1000.00,\"d\":[-100,0,100,") && j.contains("\"sp\":[400]"), "{}", &j[..200]);
