@@ -35,6 +35,7 @@ async function loadList() {
 }
 function offline(yes) { X.off = yes; $('xoff').hidden = !yes; }
 
+const madeBy = r => r.ghost ? 'In-game ghost, ' + (r.date ? 'saved ' + day(r.date) : 'date unknown') : 'Your run, ' + when(r.id);
 // The runs of a stage: finished ones by time, then the others by how far they got.
 const runsOf = name => X.list.runs.filter(r => r.stage === name).sort((a, b) => b.fin - a.fin || (a.fin ? a.time - b.time : b.dist - a.dist));
 
@@ -68,8 +69,8 @@ async function choose(s, keep) {
   X.playing = false;
   if (!keep) { X.run = X.other = X.shape = null; X.at = X.clock = 0; }
   const turn = ++X.asked, runs = runsOf(s.name);
-  // Look at the newest run, against the best one.
-  const newest = runs.filter(r => !r.ghost).sort((a, b) => a.id < b.id ? 1 : -1)[0] || runs[0], best = runs.find(r => !r.rough), whole = runs.find(r => r.fin);
+  // Look at the newest run, against the best one in the same class of car.
+  const newest = runs.filter(r => !r.ghost).sort((a, b) => a.id < b.id ? 1 : -1)[0] || runs[0], best = newest && runs.find(r => !r.rough && r.cls === newest.cls), whole = runs.find(r => r.fin);
   side();
   const load = id => id ? getRun(id).catch(() => null) : null;
   const [w, run, other, shape] = await Promise.all([s.map ? world(s.map.place) : null, keep ? X.run : load(newest && newest.id), keep ? X.other : load(best && best !== newest && !newest.rough ? best.id : null), load(whole && whole.id)]);
@@ -135,7 +136,7 @@ function side() {
 function listSide() {
   const best = {};
   for (const r of X.list.runs) (best[r.stage] ||= runsOf(r.stage)[0]);
-  const row = (s, name) => { const b = best[s.name]; return el('button', { className: 'row' + (b || s.map ? '' : ' none'), onclick: () => choose(s) }, el('span', { textContent: name }), el('small', { textContent: b ? b.fin ? clock(b.time) : 'not finished' : (s.len / 1000).toFixed(1) + ' km' })); };
+  const row = (s, name) => { const b = best[s.name]; return el('button', { className: 'row' + (b || s.map ? '' : ' none'), onclick: () => choose(s) }, el('span', { textContent: name }), el('small', { title: b ? b.car : '', textContent: b ? b.fin ? clock(b.time) + (b.cls ? ', ' + b.cls : '') : 'not finished' : (s.len / 1000).toFixed(1) + ' km' })); };
   const driven = X.list.stages.filter(s => best[s.name]), groups = {};
   for (const s of X.list.stages) (groups[groupOf(s.name)] ||= []).push(s);
   const all = el('div');
@@ -148,26 +149,62 @@ function listSide() {
   };
   const find = el('input', { type: 'search', value: X.search || '', placeholder: 'Find a stage', ariaLabel: 'Find a stage', oninput: () => { X.search = find.value; fill(find.value.trim().toLowerCase()); } });
   fill(find.value.trim().toLowerCase());
-  return [el('h2', { textContent: 'Stages' }), find, all];
+  return [...raceState(), el('h2', { textContent: 'Stages' }), find, all];
+}
+// ---- racing a ghost in the game itself ----
+async function race(id) {
+  try { const r = await fetch('race', { method: 'POST', body: id }); if (!r.ok) throw 0; } catch { $('xsaved').textContent = 'Not saved'; return; }
+  await loadList();
+}
+async function pickCar(id, car) {
+  try { const r = await fetch('car', { method: 'POST', body: id + '\t' + car }); if (!r.ok) throw 0; } catch { $('xsaved').textContent = 'Not saved'; return; }
+  await loadList();
+}
+// The question under a run whose car the game's numbers leave open.
+function whichCar(r) {
+  if (!r.maybe || !r.maybe.length) return [];
+  const chosen = m => r.car !== r.maybe.join(' or ') && (m === r.car || m === r.car + ', ' + r.cls);
+  return [el('div', { className: 'pick' }, 'Which car was it?', ...r.maybe.map(m => el('button', { className: 'versus' + (chosen(m) ? ' on' : ''), ariaPressed: String(chosen(m)), textContent: m, onclick: () => pickCar(r.id, m) })),
+    el('small', { textContent: 'The game sends the same numbers for these cars. Your answer also counts for the runs after this one.' }))];
+}
+const ghostName = id => { const r = X.list.runs.find(r => r.id === id); return r ? r.car + ', ' + clock(r.time) + ' at ' + shortName(r.stage) : 'A ghost'; };
+// What is set up, whichever stage you are looking at.
+function raceState() {
+  const r = X.list.race;
+  if (!r) return [];
+  const out = [];
+  if (r.now && r.message === 'ok') out.push(el('p', { className: 'race' }, el('b', { textContent: ghostName(r.last) }), ' is in the game now. The game stays offline until you close it, and then your own ghost comes back.'));
+  else if (r.message && r.message !== 'ok') out.push(el('p', { className: 'race' }, r.last ? 'The ghost was not put in: ' + r.message + '.' : r.message + '.'));
+  if (r.next) out.push(el('p', { className: 'race' }, el('b', { textContent: ghostName(r.next) }), (r.now ? ' is next. Close the game' : ' is ready. Close the game if it is open') + ' and start it from Steam. That start is offline, so times will not reach the leaderboard. ', el('button', { className: 'link', textContent: 'Cancel', onclick: () => race('') })));
+  return out;
 }
 function stageSide() {
-  const s = X.stage, runs = runsOf(s.name), best = runs.find(r => r.fin && !r.rough), first = runs[0], id = r => r && r.id;
+  const s = X.stage, runs = runsOf(s.name), id = r => r && r.id;
   const mine = notes.filter(n => n.stage === s.name), spots = mine.filter(n => !n.run).sort((a, b) => a.d - b.d);
   const back = el('button', { className: 'link', textContent: '\u2039 All stages', onclick: () => { saveEditor(); X.stage = null; X.world = X.base = X.run = X.other = X.shape = null; X.asked++; X.playing = false; side(); } });
-  const out = [back, el('h2', { textContent: shortName(s.name) }), el('p', { className: 'muted', textContent: groupOf(s.name) + ', ' + (s.len / 1000).toFixed(1) + ' km' + (runs.length ? '' : '. You have not driven it yet.') })];
+  const out = [back, ...raceState(), el('h2', { textContent: shortName(s.name) }), el('p', { className: 'muted', textContent: groupOf(s.name) + ', ' + (s.len / 1000).toFixed(1) + ' km' + (runs.length ? '' : '. You have not driven it yet.') })];
   if (X.base && X.base.drawn) out.push(el('p', { className: 'muted', textContent: 'This map is traced from a picture, so it is only roughly right. Finish the stage once and your own line takes its place.' }));
   if (!s.map && !runs.length) out.push(el('p', { className: 'muted', textContent: 'No map of this stage yet. Drive it once and it appears here.' }));
-  if (runs.length) out.push(el('h3', { textContent: 'Runs' }), ...runs.map(r => {
+  // By class of car, the one you drove last on top. Times are compared within a class.
+  const classes = {};
+  for (const r of runs) (classes[r.cls || 'Other cars'] ||= []).push(r);
+  const lastRun = list => list.reduce((id, r) => !r.ghost && r.id > id ? r.id : id, '');
+  const newer = (a, b) => a < b ? 1 : a > b ? -1 : 0;
+  for (const [name, list] of Object.entries(classes).sort(([, a], [, b]) => newer(lastRun(a), lastRun(b)))) out.push(el('h3', { textContent: name }), ...list.flatMap(r => {
+    const first = list[0], best = list.find(r => r.fin && !r.rough);
     const gap = r.fin && r !== first ? signed(r.time - first.time) : '', noted = mine.some(n => n.run === r.id);
-    const pick = async () => { saveEditor(); const run = await getRun(r.id).catch(() => null); if (!run || X.stage !== s) return; X.run = run; if (id(X.other) === r.id || r.rough) X.other = null; if (!X.other && !r.rough && best && best.id !== r.id) X.other = await getRun(best.id).catch(() => null); setBase(); X.clock = timeAt(run, X.at) || 0; side(); };
+    const pick = async () => { saveEditor(); const run = await getRun(r.id).catch(() => null); if (!run || X.stage !== s) return; X.run = run; const o = id(X.other); if (r.rough || !list.some(r => r.id === o && o !== run.id)) X.other = null; if (!X.other && !r.rough && best && best.id !== r.id) X.other = await getRun(best.id).catch(() => null); setBase(); X.clock = timeAt(run, X.at) || 0; side(); };
     const versus = async () => { const o = id(X.other) === r.id ? null : await getRun(r.id).catch(() => null); if (X.stage === s) { X.other = o; setBase(); side(); } };
-    return el('div', { className: 'run' + (id(X.run) === r.id ? ' on' : '') },
+    return [el('div', { className: 'run' + (id(X.run) === r.id ? ' on' : '') },
       el('button', { className: 'row', onclick: pick, ariaPressed: String(id(X.run) === r.id) },
         el('span', {}, el('b', { textContent: r.fin ? clock(r.time) : (r.dist / 1000).toFixed(1) + ' km' }), ' ', el('small', { textContent: r.fin ? gap || 'best' : 'not finished' })),
-        el('small', { textContent: (r.ghost ? 'In-game ghost, ' + day(r.date) : when(r.id)) + ', ' + r.car + (noted ? ', has a note' : '') })),
-      id(X.run) === r.id || r.rough || X.run && X.run.rough ? null : el('button', { className: 'versus' + (id(X.other) === r.id ? ' on' : ''), title: 'Compare with this run', ariaPressed: String(id(X.other) === r.id), textContent: 'vs', onclick: versus }));
+        el('span', { className: 'car', textContent: r.car || 'Unknown car' }),
+        el('small', { textContent: madeBy(r) + (noted ? ', has a note' : '') })),
+      id(X.run) === r.id || r.rough || X.run && X.run.rough ? null : el('button', { className: 'versus' + (id(X.other) === r.id ? ' on' : ''), title: 'Compare with this run', ariaPressed: String(id(X.other) === r.id), textContent: 'vs', onclick: versus })), ...(id(X.run) === r.id ? whichCar(r) : [])];
   }));
   if (X.run && X.run.ghost) out.push(el('p', { className: 'muted', textContent: X.run.rough ? 'This ghost from the game has the right path and stage time, but its times along the way are not reliable, so it cannot be replayed or compared.' : 'A ghost from the game has the path and the times, but no speed, gears or pedals.' }));
+  const chosen = X.run && X.list.runs.find(r => r.id === X.run.id);
+  if (chosen && chosen.can && X.list.race.next !== chosen.id) out.push(el('button', { className: 'add', textContent: 'Race this ghost in the game', onclick: () => race(chosen.id) }), el('p', { className: 'muted', textContent: 'The next start of the game shows it in every car whose own ghost here is faster.' }));
   if (X.run) {
     const n = mine.find(n => n.run === X.run.id);
     out.push(el('h3', { textContent: 'Note on this run' }), noteBox({ id: n ? n.id : 'run-' + X.run.id, stage: s.name, run: X.run.id, d: '', x: '', z: '', text: n ? n.text : '' }, 'What went well, what to try next'));

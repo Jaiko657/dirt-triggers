@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "dr2-dualsense"
-version = "1.4.0"
+version = "1.7.0"
 dependencies = [
  "cpal",
  "miniz_oxide",

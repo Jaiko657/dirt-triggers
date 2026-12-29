@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::gamedata;
+use crate::whichcar::{self, Drive, Slip};
 use crate::recorder::{self, field, FINISH_SLACK, F_TRACK_LENGTH, F_Z, PACKET};
 
 const TEMPLATE: &str = include_str!("report.html");
@@ -18,9 +19,6 @@ const F_STEER: usize = 30;
 const F_BRAKE: usize = 31;
 const F_GEAR: usize = 33;
 const F_SECTOR: usize = 48;
-const F_MAX_RPM: usize = 63;
-const F_IDLE_RPM: usize = 64;
-const F_MAX_GEARS: usize = 65;
 
 /// Where a run comes from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,6 +35,8 @@ pub struct Run {
     pub id: String,
     pub car: String,
     pub class: String,
+    /// The cars it can be, if that is not certain.
+    pub maybe: Vec<String>,
     pub track: String,
     pub length: f32,
     pub finished: bool,
@@ -68,7 +68,6 @@ pub fn load(path: &Path) -> Option<Run> {
     let first = *packets.first()?;
     let last = *packets.last()?;
     let length = field(first, F_TRACK_LENGTH);
-    let car = gamedata::car(field(first, F_MAX_RPM), field(first, F_IDLE_RPM), field(first, F_MAX_GEARS));
     // The stage clock is the better time base; fall back to the session clock if it does not run.
     let stage_clock = field(last, recorder::F_LAP_TIME) - field(first, recorder::F_LAP_TIME) > 1.0;
     let t0 = field(first, recorder::F_RUN_TIME);
@@ -76,8 +75,6 @@ pub fn load(path: &Path) -> Option<Run> {
 
     let mut run = Run {
         id: recorder::id(path),
-        car: car.as_ref().map_or_else(|| "Unknown car".to_string(), |c| c.name.clone()),
-        class: car.map(|c| c.class).unwrap_or_default(),
         track: gamedata::stage_name(length, field(first, F_Z)),
         length,
         step: if length > 15000.0 { 10.0 } else { 5.0 },
@@ -88,7 +85,9 @@ pub fn load(path: &Path) -> Option<Run> {
     let mut prev: Option<&[u8]> = None;
     let (mut spun, mut locked) = (false, false);
     let mut slowest = f32::MAX;
+    let mut slip = Slip::NONE;
     for p in &packets {
+        slip.feed(p);
         let d = field(p, recorder::F_DISTANCE);
         if prev.is_some_and(|q| field(p, F_SECTOR) > field(q, F_SECTOR)) {
             run.splits.push((time(p), d));
@@ -132,6 +131,9 @@ pub fn load(path: &Path) -> Option<Run> {
     run.finished = length > 0.0 && run.distance >= length - FINISH_SLACK;
     run.time = *run.t.last()?;
     run.clock_end = time(last);
+    let drive = Drive { id: &run.id, packet: first, slip, stage: &run.track, time: run.finished.then_some(run.clock_end) };
+    let car = whichcar::name(path.parent().unwrap_or(Path::new("")), &drive);
+    (run.car, run.class, run.maybe) = (car.name, car.class, car.maybe);
     Some(run)
 }
 
@@ -213,6 +215,9 @@ pub fn clock(seconds: f32) -> String {
 /// speed, with a stop at `crash_at` metres, ending at `upto` metres.
 #[doc(hidden)]
 pub fn fake_run(pace: f32, crash_at: Option<f32>, upto: f32) -> Vec<u8> {
+        const F_MAX_RPM: usize = 63;
+        const F_IDLE_RPM: usize = 64;
+        const F_MAX_GEARS: usize = 65;
         use crate::recorder::{F_DISTANCE, F_LAP_TIME, F_RUN_TIME};
         let mut out = recorder::MAGIC.to_vec();
         let length = 2000.0f32;

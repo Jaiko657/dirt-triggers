@@ -66,12 +66,16 @@ fn libraries(vdf: &str) -> Vec<PathBuf> {
     vdf.lines().filter_map(|l| l.trim().strip_prefix("\"path\"")?.trim().strip_prefix('"')?.strip_suffix('"')).map(|p| PathBuf::from(p.replace("\\\\", "\\"))).collect()
 }
 
+pub fn steam_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("ProgramFiles(x86)")?).join("Steam"))
+}
+
 /// Where the game is installed: from the running game, or else from Steam in its usual place.
 pub fn game_dir() -> Option<PathBuf> {
     let has_stages = |d: &PathBuf| d.join("locations").is_dir();
     let running = processes().into_iter().find(|(_, p)| p == GAME).and_then(|(id, _)| Some(program_path(id)?.parent()?.to_path_buf()));
     running.filter(has_stages).or_else(|| {
-        let steam = PathBuf::from(std::env::var_os("ProgramFiles(x86)")?).join("Steam");
+        let steam = steam_dir()?;
         let mut all = libraries(&std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default());
         all.push(steam);
         all.into_iter().map(|l| l.join(r"steamapps\common\DiRT Rally 2.0")).find(has_stages)

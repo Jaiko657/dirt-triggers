@@ -86,8 +86,8 @@ For those stages the `maps` folder can also hold drawn maps, traced from picture
 start, file, number of the road in it) and `drawn-*.json` has the roads. The page moves the road to fit where the car has
 been, and uses your own line instead once you have finished the stage. None come with the program.
 
-If `runs/ghosts.tsv` has ghosts copied out of the game (the format is in `src/ghosts.rs`), Explore lists them next to your
-runs, and the live map races the newest one of the class you drive when it is faster than your best recorded run.
+With the key for the game's save in `ghost-key.txt` next to the program, the game's own ghosts are copied to
+`runs/ghosts.tsv` whenever the game has saved. Explore lists them next to your runs, and the live map races your fastest run or ghost in the class you drive.
 
 ### Explore
 
@@ -95,10 +95,21 @@ In the menus, or when you pause and press **E**, the page turns into a place to 
 
 - every stage, also the ones you have not driven; drag to move the map and scroll to zoom
 - your runs on it with time, gap, date and car, one against another (**vs**), and played back at up to 10 times speed
+- the car of every run. The game sends only engine numbers, and a few cars share them: then pick the run and say which it was
 - the road coloured by speed or by where you lost time, and the speed and gap along the stage
 - notes: click a spot on the road and press **N**, or write one about the whole run. They can also show up while you drive.
 
 It goes back to the live map as soon as you drive. Notes are in `runs/notes.tsv`.
+
+### Race one of the game's own ghosts
+
+The game always shows your fastest ghost. To chase another one, pick it in Explore and press **Race this ghost in the
+game**, then close the game and start it from Steam. That one start is offline (only the game, not your PC), because online
+the game goes back to your fastest ghost. When you close the game your own ghosts are put back, except where you just drove a
+better one, and the next start is online again.
+
+Any car whose own ghost on that stage is faster shows the one you picked. This changes the game's save, which is encrypted.
+The key does not come with the program: without it in `ghost-key.txt` next to the program, the button is not there.
 
 ## Your runs
 

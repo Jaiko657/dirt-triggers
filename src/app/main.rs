@@ -12,7 +12,7 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use xinput9_1_0::dualsense::device;
 use xinput9_1_0::telemetry::Telemetry;
 use xinput9_1_0::setup::{processes, GAME};
-use xinput9_1_0::{haptics_audio, log, maps, runs, runtime, setup};
+use xinput9_1_0::{haptics_audio, log, maps, runs, runtime, setup, swap};
 
 const DLL: &str = "xinput9_1_0.dll";
 const RECORDING: &[u8] = include_bytes!("../../fixtures/fwd.bin");
@@ -114,17 +114,29 @@ fn wrap(args: &[String]) -> i32 {
         let _ = setup::enable_telemetry(20777);
         start_follower();
     }
+    // With the game closed: put in the ghost chosen on the page, or clean up after a crash.
+    let racer = (!game_running()).then(|| swap::Racer::new(&runtime::module_dir())).flatten();
+    let offline = racer.as_ref().is_some_and(|r| std::panic::catch_unwind(|| r.before_game()).unwrap_or_else(|_| r.racing()));
     // FreeConsole above leaves our standard handles invalid, and inheriting them makes the spawn fail.
     let spawned = Command::new(&args[0])
         .args(&args[1..])
+        .envs(swap::OFFLINE.into_iter().filter(|_| offline))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
-    match spawned.and_then(|mut c| c.wait()) {
+    let code = match spawned.and_then(|mut c| c.wait()) {
         Ok(s) => s.code().unwrap_or(0),
         Err(_) => 1,
+    };
+    if let Some(r) = racer.filter(|r| r.racing()) {
+        // The first process may only have been a starter.
+        while game_running() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        r.after_game();
     }
+    code
 }
 
 fn check() {
