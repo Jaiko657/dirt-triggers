@@ -139,10 +139,15 @@ impl Ghost {
         Some(g)
     }
 
+    /// Where the drive starts, a zlib stream with more data after it.
+    fn drive_at(&self) -> Option<usize> {
+        Some(self.0.windows(2).skip(0x60).position(|w| w == [0x78, 0x01])? + 0x60)
+    }
+
     /// Stage time in milliseconds, from the drive's own header: tag, length, value.
     fn time(&self) -> Option<u32> {
-        let at = self.0.windows(2).skip(0x60).position(|w| w == [0x78, 0x01])? + 0x60;
-        // The drive is a zlib stream with more data after it; its beginning is enough.
+        let at = self.drive_at()?;
+        // Its beginning is enough.
         let mut drive = [0u8; 512];
         let _ = decompress_slice_iter_to_slice(&mut drive, std::iter::once(&self.0[at..]), true, false);
         if !drive.starts_with(b"GHST") {
@@ -245,6 +250,16 @@ fn table_rows(t: &[u8]) -> Option<Vec<(u32, u32)>> {
     (0..u32_at(t, 260)? as usize).map(|i| Some((u32_at(t, 268 + 12 * i)?, u32_at(t, 272 + 12 * i)?))).collect()
 }
 
+/// The local day of a file time, as YYYY-MM-DD.
+pub fn day(written: u64) -> String {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let time = FILETIME { dwLowDateTime: written as u32, dwHighDateTime: (written >> 32) as u32 };
+    let (mut utc, mut t): (SYSTEMTIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
+    let ok = unsafe { FileTimeToSystemTime(&time, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut t) != 0 };
+    if ok { format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay) } else { String::new() }
+}
+
 /// The save folder of the Steam account that played last.
 fn save_dir() -> Option<PathBuf> {
     let accounts = fs::read_dir(setup::steam_dir()?.join("userdata")).ok()?;
@@ -289,6 +304,22 @@ impl Racer {
     /// Whether another ghost is in the save now.
     pub fn racing(&self) -> bool {
         self.undo().join(UNDO_LIST).exists()
+    }
+
+    /// When the game last wrote the save, unless another ghost is in: then it does not show the
+    /// player's own.
+    pub fn written(&self) -> Option<u64> {
+        use std::os::windows::fs::MetadataExt;
+        fs::metadata(self.save.join(TABLE)).ok().filter(|_| !self.racing()).map(|m| m.last_write_time())
+    }
+
+    /// The number and the unpacked drive of every ghost, by number.
+    pub fn drives(&self) -> io::Result<Vec<(u32, Vec<u8>)>> {
+        let drive = |e: &Entry| decompress_to_vec_zlib(&e.ghost.0[e.ghost.drive_at()?..]).ok();
+        let number = |e: &Entry| e.file[GHOST.len()..].split('.').next()?.parse().ok();
+        let mut all: Vec<_> = self.open()?.entries.iter().filter_map(|e| Some((number(e)?, drive(e)?))).collect();
+        all.sort();
+        Ok(all)
     }
 
     /// The ghosts that can be raced, with their times in seconds.

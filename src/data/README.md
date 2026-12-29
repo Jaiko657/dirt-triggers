@@ -8,3 +8,6 @@ Car and stage lookup tables for DiRT Rally 2.0, converted from
 
 MIT License. Copyright (c) 2019-2020 ErlerPhilipp. The full licence text is the same as in `../../LICENSE`, with that
 copyright line.
+
+`vehicles.tsv` is our own table: the number a car has in the game's ghosts, its class and its name as in `cars.tsv`. Which number
+is which car was looked up in [winrid/dirtforever](https://github.com/winrid/dirtforever) (`dr2server/game_data.py`).

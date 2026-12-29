@@ -2,6 +2,7 @@
 //! Tables from ErlerPhilipp/dr2_logger (MIT), see src/data/README.md.
 
 const CARS: &str = include_str!("data/cars.tsv");
+const VEHICLES: &str = include_str!("data/vehicles.tsv");
 const TRACKS: &str = include_str!("data/tracks.tsv");
 
 /// How hard a car should feel. `Mid` leaves the settings as they are.
@@ -51,6 +52,24 @@ pub fn car(max_rpm_raw: f32, idle_rpm_raw: f32, max_gears: f32) -> Option<Car> {
         }
     }
     found
+}
+
+/// Every car with these engine numbers: name, class.
+pub fn cars(max_rpm_raw: f32, idle_rpm_raw: f32, max_gears: f32) -> Vec<(String, String)> {
+    let same = |l: &&str| {
+        let n: Vec<f32> = l.split('\t').skip(1).take(3).filter_map(|v| v.parse().ok()).collect();
+        matches!(n[..], [max, idle, gears] if (max - max_rpm_raw).abs() < 0.5 && (idle - idle_rpm_raw).abs() < 0.5 && gears == max_gears.round())
+    };
+    CARS.lines().filter(same).filter_map(|l| Some((l.split('\t').nth(4)?.into(), l.split('\t').next()?.into()))).collect()
+}
+
+/// Name and class of a car from its number in the game's ghosts.
+pub fn vehicle(number: u32) -> Option<(&'static str, &'static str)> {
+    VEHICLES.lines().find_map(|l| {
+        let mut f = l.split('\t');
+        let (n, class, name) = (f.next()?, f.next()?, f.next()?);
+        (n.parse() == Ok(number)).then_some((name, class))
+    })
 }
 
 /// Finds the stage from its length and where the car starts. Reversed stages share a length.
@@ -113,6 +132,16 @@ mod tests {
         assert!(c.name.contains("Volkswagen Polo R Supercar") && c.name.contains("Audi S1 EKS RX Quattro"), "{}", c.name);
         assert_eq!(c.name.matches("Audi S1").count(), 1);
         assert_eq!(c.feel, Feel::Strong);
+    }
+
+    #[test]
+    fn every_numbered_car_is_in_the_table_of_cars() {
+        let cars: Vec<(&str, &str)> = CARS.lines().map(|l| (l.split('\t').nth(4).unwrap(), l.split('\t').next().unwrap())).collect();
+        let numbers: Vec<u32> = VEHICLES.lines().map(|l| l.split('\t').next().unwrap().parse().unwrap()).collect();
+        assert_eq!(numbers.len(), cars.len());
+        assert!(numbers.iter().all(|n| cars.contains(&vehicle(*n).unwrap())));
+        assert_eq!(vehicle(600), Some(("Ford Fiesta R5 MKII", "R5")));
+        assert_eq!(vehicle(1), None);
     }
 
     #[test]

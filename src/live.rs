@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use crate::recorder::{self, field, Ends, F_DISTANCE, F_LAP_TIME, F_TRACK_LENGTH, F_Z};
 use crate::ghosts::{self, Ghost};
 use crate::runs::{self, Run, Source};
-use crate::swap::Racer;
+use crate::swap::{self, Racer};
+use crate::whichcar::{self, Car, Drive, Slip};
 use crate::{gamedata, log, maps, notes};
 
 const PAGE: &str = include_str!("live.html");
@@ -32,9 +33,8 @@ const F_FORWARD_X: usize = 14;
 const F_FORWARD_Z: usize = 16;
 const F_GEAR: usize = 33;
 const F_SECTOR: usize = 48;
-const F_MAX_RPM: usize = 63;
-const F_IDLE_RPM: usize = 64;
-const F_MAX_GEARS: usize = 65;
+/// Engine numbers, which name the car or a few it can be.
+const F_ENGINE: std::ops::Range<usize> = 63..66;
 
 struct State {
     packet: Vec<u8>,
@@ -48,6 +48,7 @@ struct State {
     splits: Vec<(f32, f32)>,
     trail: Vec<(f32, f32)>,
     trail_at: f32,
+    slip: Slip,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -60,6 +61,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     splits: Vec::new(),
     trail: Vec::new(),
     trail_at: 0.0,
+    slip: Slip::NONE,
 });
 
 impl State {
@@ -77,7 +79,9 @@ impl State {
             self.splits.clear();
             self.trail.clear();
             self.trail_at = f32::MIN;
+            self.slip = Slip::NONE;
         }
+        self.slip.feed(raw);
         // The start line is where the car stands during the countdown.
         if new_run || lap <= 0.0 {
             self.start_z = field(raw, F_Z);
@@ -167,6 +171,9 @@ struct Library {
     ends: HashMap<PathBuf, Ends>,
     runs: HashMap<PathBuf, Option<Arc<Run>>>,
     ghosts: Option<Arc<Vec<Ghost>>>,
+    /// When the game had written the save the ghosts are from.
+    written: Option<u64>,
+    cars: HashMap<PathBuf, Car>,
 }
 
 impl Library {
@@ -185,6 +192,64 @@ impl Library {
 
     fn load(&mut self, path: &Path) -> Option<Arc<Run>> {
         self.runs.entry(path.into()).or_insert_with(|| runs::load(path).map(Arc::new)).clone()
+    }
+
+    /// A ghost or an answer of the player may name the car of any run.
+    fn forget_cars(&mut self) {
+        self.cars.clear();
+        self.runs.clear();
+    }
+
+    /// Reads the game's ghosts again if the game has written them since. While it is writing, or
+    /// when they cannot be read, the ones from before stay.
+    fn refresh(&mut self, dir: &Path, racer: Option<&Racer>) {
+        let Some((racer, written)) = racer.and_then(|r| Some((r, r.written()?))) else { return };
+        if self.written == Some(written) {
+            return;
+        }
+        let Ok(drives) = racer.drives() else { return };
+        self.written = Some(written);
+        match ghosts::refresh(dir, &drives, &swap::day(written)) {
+            Ok(false) => {}
+            Ok(true) => {
+                self.ghosts = None;
+                self.forget_cars();
+            }
+            Err(e) => log::write(&format!("live map: cannot write the ghosts: {e}")),
+        }
+    }
+
+    /// The car of a recording. Only if its ends leave more than one is all of it read.
+    fn car(&mut self, dir: &Path, path: &Path, e: &Ends) -> Car {
+        if let Some(c) = self.cars.get(path) {
+            return c.clone();
+        }
+        let (id, stage) = (recorder::id(path), gamedata::stage_name(e.length(), e.start_z()));
+        let mut car = whichcar::name(dir, &Drive { id: &id, packet: &e.first, slip: Slip::NONE, stage: &stage, time: e.finished().then(|| e.time()) });
+        if !car.maybe.is_empty() {
+            // One still being driven changes.
+            let done = path.extension().is_some_and(|x| x == "dtr");
+            if let Some(r) = if done { self.load(path) } else { runs::load(path).map(Arc::new) } {
+                car = Car { name: r.car.clone(), class: r.class.clone(), maybe: r.maybe.clone() };
+            }
+            if !done {
+                return car;
+            }
+        }
+        self.cars.insert(path.into(), car.clone());
+        car
+    }
+
+    /// The car being driven. At the start the wheels have not told yet: then it is likely the one
+    /// with these numbers that was driven last.
+    fn car_now(&mut self, dir: &Path, packet: &[u8], slip: Slip, stage: &str) -> Car {
+        let car = whichcar::name(dir, &Drive { id: "now", packet, slip, stage, time: None });
+        if car.maybe.is_empty() || car.name != car.maybe.join(" or ") {
+            return car;
+        }
+        let same = |e: &Ends| F_ENGINE.into_iter().all(|i| field(&e.first, i) == field(packet, i));
+        let last = self.all(dir).into_iter().rev().filter(|(_, e)| same(e)).map(|(p, e)| self.car(dir, &p, &e)).find(|c| car.maybe.contains(&c.name));
+        last.unwrap_or(car)
     }
 
     fn ghosts(&mut self, dir: &Path) -> Arc<Vec<Ghost>> {
@@ -221,9 +286,13 @@ fn race_json(racer: Option<&Racer>) -> String {
 /// Every stage that can be explored, and a line about every run.
 fn stages_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> String {
     let can = racer.map(Racer::choices).unwrap_or_default();
-    let (mut all, ghosts) = library.lock().map(|mut l| (l.all(dir), l.ghosts(dir))).unwrap_or_default();
+    let Ok(mut library) = library.lock() else { return "{}".into() };
+    library.refresh(dir, racer);
+    let (mut all, ghosts) = (library.all(dir), library.ghosts(dir));
     // The run just driven is only saved when the next one starts, but it is the one to look at.
     all.extend(recorder::current(dir));
+    let cars: Vec<Car> = all.iter().map(|(p, e)| library.car(dir, p, e)).collect();
+    drop(library);
     let mut stages = gamedata::stages();
     for (_, e) in &all {
         let name = gamedata::stage_name(e.length(), e.start_z());
@@ -253,16 +322,21 @@ fn stages_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> S
         let can = can.get(&g.run.id).is_some_and(|t| (t - g.run.clock_end).abs() < 0.002);
         let _ = write!(out, ",{},\"can\":{can},\"fin\":true,\"time\":{:.3},\"dist\":{:.0}}},", source(&g.run), g.run.clock_end, g.run.distance);
     }
-    for (path, e) in &all {
+    for ((path, e), car) in all.iter().zip(&cars) {
         out.push_str("{\"id\":");
         runs::text(&mut out, &recorder::id(path));
         out.push_str(",\"stage\":");
         runs::text(&mut out, &gamedata::stage_name(e.length(), e.start_z()));
         out.push_str(",\"car\":");
-        let (car, class) = car_and_class(&e.first);
-        runs::text(&mut out, &car);
+        runs::text(&mut out, &car.name);
         out.push_str(",\"cls\":");
-        runs::text(&mut out, &class);
+        runs::text(&mut out, &car.class);
+        out.push_str(",\"maybe\":[");
+        for (i, m) in car.maybe.iter().enumerate() {
+            out.push_str(if i > 0 { "," } else { "" });
+            runs::text(&mut out, m);
+        }
+        out.push(']');
         let _ = write!(out, ",\"fin\":{},\"time\":{:.3},\"dist\":{:.0}}}", e.finished(), e.time(), e.distance());
         out.push(',');
     }
@@ -271,10 +345,6 @@ fn stages_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> S
     }
     out.push_str("]}");
     out
-}
-
-fn car_and_class(packet: &[u8]) -> (String, String) {
-    gamedata::car(field(packet, F_MAX_RPM), field(packet, F_IDLE_RPM), field(packet, F_MAX_GEARS)).map(|c| (c.name, c.class)).unwrap_or_default()
 }
 
 /// The run to race: the fastest finished one, or the one that got furthest.
@@ -287,26 +357,30 @@ fn best(all: &[Arc<Run>]) -> Option<&Arc<Run>> {
 
 /// The in-game ghost to race: of the class being driven if there is one, and the fastest.
 fn ghost_to_race<'a>(ghosts: &[&'a Ghost], class: &str) -> Option<&'a Ghost> {
-    ghosts.iter().copied().filter(|g| g.timed()).max_by(|a, b| (a.run.class == class).cmp(&(b.run.class == class)).then_with(|| b.run.time.total_cmp(&a.run.time)))
+    ghosts.iter().copied().filter(|g| g.timed()).max_by(|a, b| whichcar::same_class(&a.run.class, class).cmp(&whichcar::same_class(&b.run.class, class)).then_with(|| b.run.time.total_cmp(&a.run.time)))
 }
 
-fn stage_json(library: &Mutex<Library>, dir: &Path) -> String {
-    let Ok((run, packet, start_z, trail)) = STATE.lock().map(|s| (s.run, s.packet.clone(), s.start_z, s.trail.clone())) else {
+fn stage_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> String {
+    let Ok((run, packet, start_z, trail, slip)) = STATE.lock().map(|s| (s.run, s.packet.clone(), s.start_z, s.trail.clone(), s.slip)) else {
         return "{}".into();
     };
     let length = field(&packet, F_TRACK_LENGTH);
     if length <= 0.0 {
         return format!("{{\"run\":{run},\"track\":\"\",\"car\":\"\",\"best\":null,\"last\":null,\"shape\":null,\"map\":null,\"trail\":[]}}");
     }
-    let (all, ghosts) = library.lock().map(|mut l| (l.on_stage(dir, length, start_z), l.ghosts(dir))).unwrap_or_default();
-    let (car, class) = car_and_class(&packet);
     let name = gamedata::stage_name(length, start_z);
+    let Ok(mut library) = library.lock() else { return "{}".into() };
+    library.refresh(dir, racer);
+    let (all, ghosts) = (library.on_stage(dir, length, start_z), library.ghosts(dir));
+    let Car { name: car, class, .. } = library.car_now(dir, &packet, slip, &name);
+    drop(library);
     let ghosts: Vec<&Ghost> = ghosts.iter().filter(|g| (g.run.length - length).abs() < 0.05 && g.run.track == name).collect();
     let mut rivals = all.clone();
     rivals.extend(ghost_to_race(&ghosts, &class).map(|g| g.run.clone()));
     // Another class of car is only a rival when there is nothing in this one.
-    if rivals.iter().any(|r| r.class == class) {
-        rivals.retain(|r| r.class == class);
+    let same = |r: &Arc<Run>| whichcar::same_class(&r.class, &class);
+    if rivals.iter().any(same) {
+        rivals.retain(same);
     }
     let best = best(&rivals);
     let last = all.last().filter(|l| best.is_some_and(|b| b.id != l.id));
@@ -326,6 +400,19 @@ fn stage_json(library: &Mutex<Library>, dir: &Path) -> String {
 fn respond(c: &mut TcpStream, status: &str, kind: &str, body: &str) -> io::Result<()> {
     write!(c, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", body.len())?;
     c.write_all(body.as_bytes())
+}
+
+/// `answer` is a run and one of the cars it can be, with a tab between.
+fn pick_car(library: &mut Library, dir: &Path, answer: &str) -> io::Result<bool> {
+    let Some((id, car)) = answer.split_once('\t') else { return Ok(false) };
+    let run = library.all(dir).into_iter().chain(recorder::current(dir)).find(|(p, _)| recorder::id(p) == id);
+    let Some((path, e)) = run else { return Ok(false) };
+    if !library.car(dir, &path, &e).maybe.iter().any(|m| m == car) {
+        return Ok(false);
+    }
+    whichcar::pick(dir, id, car)?;
+    library.forget_cars();
+    Ok(true)
 }
 
 fn events(c: &mut TcpStream) -> io::Result<()> {
@@ -394,7 +481,7 @@ fn serve(mut c: TcpStream, library: &Mutex<Library>, dirs: &Dirs) -> io::Result<
     let json = "application/json";
     let missing = |c: &mut TcpStream| respond(c, "404 Not Found", "text/plain", "not found");
     if request.post {
-        if !["/note", "/race"].contains(&request.path) {
+        if !["/note", "/race", "/car"].contains(&request.path) {
             return missing(&mut c);
         }
         if request.length > LONGEST_REQUEST {
@@ -418,6 +505,17 @@ fn serve(mut c: TcpStream, library: &Mutex<Library>, dirs: &Dirs) -> io::Result<
                 }
             };
         }
+        if request.path == "/car" {
+            let saved = library.lock().map_err(|_| io::Error::other("poisoned")).and_then(|mut l| pick_car(&mut l, &dirs.runs, note.trim()));
+            return match saved {
+                Ok(true) => respond(&mut c, "200 OK", "text/plain", "saved"),
+                Ok(false) => respond(&mut c, "400 Bad Request", "text/plain", "not a car of this run"),
+                Err(e) => {
+                    log::write(&format!("live map: cannot save a car: {e}"));
+                    respond(&mut c, "500 Internal Server Error", "text/plain", "cannot save")
+                }
+            };
+        }
         // One at a time: saving reads and rewrites the file.
         let saved = library.lock().map_err(|_| io::Error::other("poisoned")).and_then(|_one| notes::save(&dirs.runs, &note));
         return match saved {
@@ -432,7 +530,7 @@ fn serve(mut c: TcpStream, library: &Mutex<Library>, dirs: &Dirs) -> io::Result<
     match request.path {
         "/" => respond(&mut c, "200 OK", "text/html; charset=utf-8", PAGE),
         "/explore.js" => respond(&mut c, "200 OK", "text/javascript; charset=utf-8", EXPLORE),
-        "/stage" => respond(&mut c, "200 OK", json, &stage_json(library, &dirs.runs)),
+        "/stage" => respond(&mut c, "200 OK", json, &stage_json(library, &dirs.runs, Racer::new(&dirs.home).as_ref())),
         "/stages" => respond(&mut c, "200 OK", json, &stages_json(library, &dirs.runs, Racer::new(&dirs.home).as_ref())),
         "/notes" => match notes::json(&dirs.runs) {
             Ok(n) => respond(&mut c, "200 OK", json, &n),
@@ -511,7 +609,7 @@ mod tests {
     }
 
     fn state() -> State {
-        State { packet: Vec::new(), at: None, seq: 0, run: 0, saved: 0, start_z: 0.0, splits: Vec::new(), trail: Vec::new(), trail_at: 0.0 }
+        State { packet: Vec::new(), at: None, seq: 0, run: 0, saved: 0, start_z: 0.0, splits: Vec::new(), trail: Vec::new(), trail_at: 0.0, slip: Slip::NONE }
     }
 
     #[test]

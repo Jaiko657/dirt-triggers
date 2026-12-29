@@ -1,6 +1,6 @@
 [package]
 name = "dr2-dualsense"
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 description = "DualSense adaptive triggers and haptics mod for DiRT Rally 2.0"
 license = "MIT"
@@ -33,6 +33,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",

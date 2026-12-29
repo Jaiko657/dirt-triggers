@@ -51,6 +51,7 @@
   #xside .run .row:has(b) { flex-direction:column; gap:0; } #xside .run .row b { font-size:17px; } #xside .run .row:has(b) small { flex:initial; }
   #xside .row .car { font-size:14px; }
   #xside .run.on { box-shadow:inset 3px 0 var(--you); }
+  #xside .pick { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:4px 8px 12px; } #xside .pick small { flex-basis:100%; color:var(--muted); }
   #xside .versus { padding:3px 9px; color:var(--muted); } #xside .versus.on { color:var(--bg); background:var(--best); }
   #xside .race { background:#222b34; border-radius:7px; padding:8px 10px; margin:6px 0; font-size:14px; }
   #xside summary { cursor:pointer; padding:5px 2px; } #xside .link { background:none; border:0; padding:2px 0; color:var(--driven); }
@@ -293,7 +294,7 @@ function drawPanels() {
   const about = r => (r.ghost ? 'in-game ghost ' : '') + (r.fin ? clock(r.time) : (r.dist / 1000).toFixed(1) + ' km, not finished') + ', ' + r.car;
   if ($('ref')._for !== stage) {
     $('ref')._for = stage;
-    $('ref').replaceChildren(...(!stage ? [] : !b ? [stage.road ? stage.road.drawn ? 'First run here, on a traced map' : 'First run here' : stage.shape ? 'First run here, on the road of an in-game ghost' : 'First run here: the map draws itself as you drive'] : [key(css.best, (b.fin ? (stage.cls && b.cls && b.cls !== stage.cls ? 'Best in another class (' + b.cls + ') ' : 'Best ') : 'Furthest ') + about(b)), ...(stage.last ? [key(css.last, 'Last ' + about(stage.last))] : [])]));
+    $('ref').replaceChildren(...(!stage ? [] : !b ? [stage.road ? stage.road.drawn ? 'First run here, on a traced map' : 'First run here' : stage.shape ? 'First run here, on the road of an in-game ghost' : 'First run here: the map draws itself as you drive'] : [key(css.best, (b.fin ? (stage.cls && b.cls && !b.cls.split(' or ').some(c => stage.cls.split(' or ').includes(c)) ? 'Best in another class (' + b.cls + ') ' : 'Best ') : 'Furthest ') + about(b)), ...(stage.last ? [key(css.last, 'Last ' + about(stage.last))] : [])]));
   }
   const say = stage && localStorage.getItem('notes') === '1' ? notes.filter(n => n.stage === stage.track && !n.run && n.d - cur.d > -20 && n.d - cur.d < Math.max(120, cur.v * 1.4)).sort((a, b) => a.d - b.d)[0] : null;
   $('say').textContent = say ? say.text : '';

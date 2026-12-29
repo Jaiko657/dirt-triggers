@@ -19,6 +19,7 @@ pub mod swap;
 pub mod synth;
 pub mod telemetry;
 pub mod udp;
+pub mod whichcar;
 pub mod xinput;
 
 use std::ffi::c_void;

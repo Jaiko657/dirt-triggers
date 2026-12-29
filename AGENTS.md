@@ -23,7 +23,9 @@ cargo build --release --lib --no-default-features   # the optional DLL
 - `src/live.rs`, `src/live.html`: the live map on localhost:8777. The telemetry thread feeds it; pages get the car over
   server-sent events and the runs to race from `/stage`.
 - `src/explore.js`: the Explore view of the same page: stages, runs, playback, notes. It uses the drawing code in `live.html`.
-- `src/ghosts.rs`: the game's own ghosts from `runs/ghosts.tsv`, as runs without speed or pedals. Only `timed` ones are raced.
+- `src/ghosts.rs`: the game's own ghosts, as runs without speed or pedals. Copies them from the save to `runs/ghosts.tsv`
+  when the save is newer. Only `timed` ones are raced.
+- `src/whichcar.rs`: which car a run was driven in, when several share the same engine numbers.
 - `src/swap.rs`: races one of the game's own ghosts in the game: puts it in the save before the start, back out after.
 - `src/maps.rs`, `src/nefs.rs`: stage maps made from the installed game's archives (`--maps`), one JSON file per location.
 - `src/notes.rs`: the notes, `runs/notes.tsv`.
