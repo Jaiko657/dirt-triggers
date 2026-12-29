@@ -149,6 +149,8 @@ fn run_json(r: &Run) -> String {
     runs::text(&mut out, &r.id);
     out.push_str(",\"car\":");
     runs::text(&mut out, &r.car);
+    out.push_str(",\"cls\":");
+    runs::text(&mut out, &r.class);
     let _ = write!(out, ",{},\"fin\":{},\"time\":{:.3},\"dist\":{:.0},\"step\":{:.0},\"sp\":{}", source(r), r.finished, r.clock_end, r.distance, r.step, pairs(&r.splits, 3));
     runs::numbers(&mut out, "t", &r.t, 3);
     runs::numbers(&mut out, "x", &r.x, 1);
@@ -243,6 +245,8 @@ fn stages_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> S
         runs::text(&mut out, &g.run.track);
         out.push_str(",\"car\":");
         runs::text(&mut out, &g.run.car);
+        out.push_str(",\"cls\":");
+        runs::text(&mut out, &g.run.class);
         out.push_str(",\"date\":");
         runs::text(&mut out, &g.date);
         // The time tells whether the save still has this ghost under this number.
@@ -255,7 +259,10 @@ fn stages_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> S
         out.push_str(",\"stage\":");
         runs::text(&mut out, &gamedata::stage_name(e.length(), e.start_z()));
         out.push_str(",\"car\":");
-        runs::text(&mut out, &car(&e.first));
+        let (car, class) = car_and_class(&e.first);
+        runs::text(&mut out, &car);
+        out.push_str(",\"cls\":");
+        runs::text(&mut out, &class);
         let _ = write!(out, ",\"fin\":{},\"time\":{:.3},\"dist\":{:.0}}}", e.finished(), e.time(), e.distance());
         out.push(',');
     }
@@ -264,10 +271,6 @@ fn stages_json(library: &Mutex<Library>, dir: &Path, racer: Option<&Racer>) -> S
     }
     out.push_str("]}");
     out
-}
-
-fn car(packet: &[u8]) -> String {
-    car_and_class(packet).0
 }
 
 fn car_and_class(packet: &[u8]) -> (String, String) {
@@ -282,9 +285,9 @@ fn best(all: &[Arc<Run>]) -> Option<&Arc<Run>> {
         .or_else(|| all.iter().max_by(|a, b| a.distance.total_cmp(&b.distance)))
 }
 
-/// The in-game ghost to race: of the class being driven if there is one, and the newest.
+/// The in-game ghost to race: of the class being driven if there is one, and the fastest.
 fn ghost_to_race<'a>(ghosts: &[&'a Ghost], class: &str) -> Option<&'a Ghost> {
-    ghosts.iter().copied().filter(|g| g.timed()).max_by(|a, b| (a.run.class == class).cmp(&(b.run.class == class)).then_with(|| a.date.cmp(&b.date)))
+    ghosts.iter().copied().filter(|g| g.timed()).max_by(|a, b| (a.run.class == class).cmp(&(b.run.class == class)).then_with(|| b.run.time.total_cmp(&a.run.time)))
 }
 
 fn stage_json(library: &Mutex<Library>, dir: &Path) -> String {
@@ -301,6 +304,10 @@ fn stage_json(library: &Mutex<Library>, dir: &Path) -> String {
     let ghosts: Vec<&Ghost> = ghosts.iter().filter(|g| (g.run.length - length).abs() < 0.05 && g.run.track == name).collect();
     let mut rivals = all.clone();
     rivals.extend(ghost_to_race(&ghosts, &class).map(|g| g.run.clone()));
+    // Another class of car is only a rival when there is nothing in this one.
+    if rivals.iter().any(|r| r.class == class) {
+        rivals.retain(|r| r.class == class);
+    }
     let best = best(&rivals);
     let last = all.last().filter(|l| best.is_some_and(|b| b.id != l.id));
     // Without a finished run to draw the road from, the path of any ghost will do.
@@ -310,6 +317,8 @@ fn stage_json(library: &Mutex<Library>, dir: &Path) -> String {
     runs::text(&mut out, &name);
     out.push_str(",\"car\":");
     runs::text(&mut out, &car);
+    out.push_str(",\"cls\":");
+    runs::text(&mut out, &class);
     let _ = write!(out, ",\"best\":{},\"last\":{},\"shape\":{},{},\"trail\":{}}}", json(best), json(last), json(shape), map_json(length, start_z), pairs(&trail, 1));
     out
 }
@@ -551,8 +560,14 @@ mod tests {
         for (name, pace) in [("20261226-120000", 0.9), ("20261226-120100", 1.0), ("20261226-120200", 0.95)] {
             std::fs::write(dir.join(format!("{name}.dtr")), runs::fake_run(pace, None, 2000.0)).unwrap();
         }
-        // The newest ghost with good times is raced, not the fastest.
-        let ghost = [ghosts::tests::line(1, 10.0, "2024-01-01", true), ghosts::tests::line(2, 20.0, "2026-01-01", true), ghosts::tests::line(3, 15.0, "2026-02-01", false)];
+        // The fastest ghost of the class being driven is raced, if its times along the way are good.
+        let driven = |line: String| line.replace("\tR5\t", "\tH2 RWD\t");
+        let ghost = [
+            driven(ghosts::tests::line(1, 20.0, "2026-01-01", true)),
+            driven(ghosts::tests::line(2, 10.0, "", true)),
+            driven(ghosts::tests::line(3, 8.0, "2026-02-01", false)),
+            ghosts::tests::line(4, 5.0, "2026-02-01", true),
+        ];
         let all = runs::fake_run(1.0, None, 100.0);
         feed(&all[recorder::MAGIC.len()..][..recorder::PACKET]);
 
@@ -588,6 +603,7 @@ mod tests {
         assert!(get("/run?ghost-3").contains("\"ghost\":true,\"rough\":true"));
 
         let list = get("/stages");
+        assert!(list.contains("\"car\":\"A car\",\"cls\":\"R5\",\"date\":\"2026-02-01\""));
         assert!(list.contains("{\"id\":\"ghost-1\",\"stage\":\"Unknown stage (2.0 km)\"") && list.ends_with("}]}"));
         assert!(list.contains("Ocean Beach") && list.contains("{\"id\":\"20261226-120000\",\"stage\":\"Unknown stage (2.0 km)\""));
         assert!(get("/run?20261226-120000").contains("\"v\":["));

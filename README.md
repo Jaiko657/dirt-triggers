@@ -87,7 +87,7 @@ start, file, number of the road in it) and `drawn-*.json` has the roads. The pag
 been, and uses your own line instead once you have finished the stage. None come with the program.
 
 If `runs/ghosts.tsv` has ghosts copied out of the game (the format is in `src/ghosts.rs`), Explore lists them next to your
-runs, and the live map races the newest one of the class you drive when it is faster than your best recorded run.
+runs, and the live map races your fastest run or ghost in the class you drive.
 
 ### Explore
 

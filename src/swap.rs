@@ -616,5 +616,7 @@ mod tests {
             r.after_game();
             assert_eq!(contents(&r), before);
         }
+        // It holds the key.
+        fs::remove_dir_all(&root).unwrap();
     }
 }
